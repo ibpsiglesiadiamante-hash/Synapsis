@@ -906,7 +906,7 @@ export default function App() {
         : ['docente', 'recursos', 'gestion'];
 
       if (user.permisosModulos && user.permisosModulos.includes(tab)) return true;
-      if (tab === 'registroNotas' || tab === 'trabajos' || tab === 'misMaterias' || tab === 'miHistorial') return true;
+      if (tab === 'registroNotas' || tab === 'trabajos' || tab === 'misMaterias' || tab === 'miHistorial' || tab === 'estudiantes') return true;
       return allowedCategories.includes(catId);
     }
 
@@ -1596,6 +1596,10 @@ export default function App() {
             ? { id: 'admin', name: 'Administrador' }
             : { id: 'estudiante', name: 'Estudiante' };
 
+      case 'estudiantes':
+        return currentUser?.rol === 'docente'
+          ? { id: 'docente', name: 'Docente' }
+          : { id: 'admin', name: 'Administrador' };
       case 'usuarios':
       case 'docentes':
       case 'instituciones':
@@ -1605,7 +1609,6 @@ export default function App() {
       case 'registroNotas':
       case 'trabajos':
       case 'historialAcademico':
-      case 'estudiantes':
       case 'papelera':
         return { id: 'admin', name: 'Administrador' };
 
@@ -1970,13 +1973,17 @@ export default function App() {
       case 'estudiantes':
         return (
           <Estudiantes
+            currentUser={currentUser}
             users={db.users}
             subjects={db.subjects}
             semesters={db.semesters}
+            parciales={db.parciales}
+            exams={db.exams}
             onUpdateUsers={updateUsers}
+            onUpdateParciales={updateParciales}
             onNavigateToHistory={(stId) => {
-              setActiveTab('historialAcademico');
-              showToast('Mostrando ficha del estudiante seleccionado', 'success');
+              setActiveTab(currentUser.rol === 'docente' ? 'miHistorial' : 'historialAcademico');
+              showToast('Mostrando ficha de calificaciones e historial', 'success');
             }}
             toast={showToast}
             onDeduplicateStudents={handleDeduplicateStudents}

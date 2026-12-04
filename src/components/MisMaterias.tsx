@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { 
   GraduationCap, BookOpen, Calendar, 
-  FileText, CheckCircle, Search, ArrowRight, ShieldCheck, BarChart3, Layers
+  FileText, CheckCircle, Search, ArrowRight, ShieldCheck, BarChart3, Layers, Users
 } from 'lucide-react';
 import { User, Subject, Semester, Exam, Submission } from '../types';
 import { 
@@ -119,6 +119,14 @@ export default function MisMaterias({
                 <span>Asignar en Plan de Estudios</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onNavigate('estudiantes')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold cursor-pointer transition"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Asignar a Estudiantes</span>
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('miHistorial')}

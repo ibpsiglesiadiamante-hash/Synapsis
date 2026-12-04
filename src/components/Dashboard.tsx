@@ -517,7 +517,7 @@ export default function Dashboard({
     {
       id: 'docente',
       name: 'Docente',
-      badgeCount: currentUser?.rol === 'docente' ? 5 : 3,
+      badgeCount: currentUser?.rol === 'docente' ? 6 : 3,
       accentDot: 'bg-cyan-400',
       modules: [
         ...(currentUser?.rol === 'docente' ? [
@@ -528,6 +528,14 @@ export default function Dashboard({
             icon: <BookOpen className="w-4 h-4" />,
             pageId: 'misMaterias',
             color: 'text-purple-400'
+          },
+          {
+            id: 'docente-estudiantes',
+            title: 'Mis Estudiantes',
+            desc: 'Asignar tus materias a estudiantes de tus semestres',
+            icon: <Users className="w-4 h-4" />,
+            pageId: 'estudiantes',
+            color: 'text-emerald-400'
           },
           {
             id: 'docente-miHistorial',

@@ -8,17 +8,33 @@ import {
   Users, Plus, Trash2, Edit2, Search, BookOpen, GraduationCap, 
   ChevronLeft, ChevronRight, Upload, Download, FileSpreadsheet, 
   Sparkles, RefreshCw, Key, ShieldCheck, Lock, CheckSquare, Layers, BookMarked, FileText,
-  Eye, EyeOff, KeyRound, Copy
+  Eye, EyeOff, KeyRound, Copy, Milestone, AlertCircle
 } from 'lucide-react';
-import { User, Subject, Semester } from '../types';
-import { uid, now, fmtDate, avatarColor, avatarLetter, generateStudentCode, backupAppState, areSemestersEquivalent } from '../lib/db';
+import { User, Subject, Semester, Parcial, Exam } from '../types';
+import {
+  uid,
+  now,
+  fmtDate,
+  avatarColor,
+  avatarLetter,
+  generateStudentCode,
+  backupAppState,
+  areSemestersEquivalent,
+  getUserAssignedSubjects,
+  isBlankSemesterValue,
+  normalizeString
+} from '../lib/db';
 import { saveDocToSupabase, deleteDocFromSupabase, uploadUsersBatchToSupabase } from '../lib/supabase';
 
 interface EstudiantesProps {
+  currentUser?: User;
   users: User[];
   subjects: Subject[];
   semesters: Semester[];
+  parciales?: Parcial[];
+  exams?: Exam[];
   onUpdateUsers: (updated: User[]) => void;
+  onUpdateParciales?: (updated: Parcial[]) => void;
   onNavigateToHistory: (studentId: string) => void;
   toast: (msg: string, type: 'success' | 'error' | 'warning' | 'info') => void;
   onDeduplicateStudents?: () => void;
@@ -26,14 +42,17 @@ interface EstudiantesProps {
 }
 
 export default function Estudiantes({ 
-  users, subjects, semesters, onUpdateUsers, onNavigateToHistory, toast,
+  currentUser, users, subjects, semesters, parciales = [], exams = [],
+  onUpdateUsers, onUpdateParciales, onNavigateToHistory, toast,
   onDeduplicateStudents, onSendToRecycle
 }: EstudiantesProps) {
+  const isTeacher = currentUser?.rol === 'docente';
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // Filter search
   const [query, setQuery] = useState('');
+  const [semesterFilter, setSemesterFilter] = useState<string>('todos');
 
   // Form states
   const [nombre, setNombre] = useState('');
@@ -111,35 +130,141 @@ export default function Estudiantes({
   const effectiveSubjects = (subjects && subjects.length > 0 ? subjects : (backupAppState.subjects as Subject[])) || [];
   const effectiveSemesters = (semesters && semesters.length > 0 ? semesters : (backupAppState.semesters as Semester[])) || [];
 
+  // Scope subjects & semesters for docentes (admins see all)
+  const teacherAssignedSubjects = isTeacher && currentUser
+    ? getUserAssignedSubjects(currentUser, effectiveSubjects, effectiveSemesters, users)
+    : effectiveSubjects;
+  const teacherSubjectIds = new Set(teacherAssignedSubjects.map(s => s.id));
+
+  const assignableSubjects = isTeacher ? teacherAssignedSubjects : effectiveSubjects;
+  const assignableSemesters = isTeacher
+    ? effectiveSemesters.filter(sem =>
+        teacherAssignedSubjects.some(sub => areSemestersEquivalent(sub.semestre, sem.id, effectiveSemesters))
+      )
+    : effectiveSemesters;
+
+  // Bulk semester assignment modal states
+  const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState(false);
+  const [bulkSemesterId, setBulkSemesterId] = useState('');
+  const [bulkSubjectIds, setBulkSubjectIds] = useState<string[]>([]);
+  const [bulkStudentIds, setBulkStudentIds] = useState<string[]>([]);
+  const [bulkIncludeNoSemester, setBulkIncludeNoSemester] = useState(true);
+  const [bulkStudentSearch, setBulkStudentSearch] = useState('');
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+
+  const getParcialesForSubject = (subId: string) => {
+    const subObj = effectiveSubjects.find(s => s.id === subId);
+    const subNameNorm = subObj ? normalizeString(subObj.nombre) : '';
+    return (parciales || []).filter(p =>
+      p && (p.asignatura === subId || (subNameNorm && normalizeString(p.asignatura) === subNameNorm))
+    );
+  };
+
+  const getActiveExamsForSubject = (subId: string) => {
+    const subObj = effectiveSubjects.find(s => s.id === subId);
+    const subNameNorm = subObj ? normalizeString(subObj.nombre) : '';
+    return (exams || []).filter(e =>
+      e && e.estado === 'activo' && (e.materia === subId || (subNameNorm && normalizeString(e.materia) === subNameNorm))
+    );
+  };
+
+  /**
+   * Garantiza que toda asignatura asignada cuente con sus parciales vinculados
+   * (si alguna materia aún no tiene cortes creados, genera EVALUACION I y II automáticamente).
+   */
+  const ensureParcialesForSubjects = (subjectIds: string[], fallbackSemId: string): { createdCount: number; totalLinkedParciales: number } => {
+    const createdParciales: Parcial[] = [];
+    let totalLinked = 0;
+
+    subjectIds.forEach(subId => {
+      const existing = getParcialesForSubject(subId);
+      if (existing.length > 0) {
+        totalLinked += existing.length;
+        return;
+      }
+      const subObj = effectiveSubjects.find(s => s.id === subId);
+      if (!subObj) return;
+
+      const matchedSem = effectiveSemesters.find(sem =>
+        areSemestersEquivalent(sem.id, subObj.semestre || fallbackSemId, effectiveSemesters)
+      );
+      const targetSemId = matchedSem?.id || fallbackSemId || subObj.semestre || '';
+
+      const p1: Parcial = {
+        id: uid(),
+        nombre: 'EVALUACION I',
+        semestre: targetSemId,
+        asignatura: subObj.id,
+        porcentaje: 50,
+        estado: 'abierto',
+        fechaInicio: '',
+        fechaFin: '',
+        creado: now(),
+      };
+      const p2: Parcial = {
+        id: uid(),
+        nombre: 'EVALUACION II',
+        semestre: targetSemId,
+        asignatura: subObj.id,
+        porcentaje: 50,
+        estado: 'abierto',
+        fechaInicio: '',
+        fechaFin: '',
+        creado: now(),
+      };
+      createdParciales.push(p1, p2);
+      totalLinked += 2;
+    });
+
+    if (createdParciales.length > 0 && onUpdateParciales) {
+      onUpdateParciales([...(parciales || []), ...createdParciales]);
+      createdParciales.forEach(p => {
+        saveDocToSupabase('parciales', p).catch(() => {});
+      });
+    }
+
+    return { createdCount: createdParciales.length, totalLinkedParciales: totalLinked };
+  };
+
   const handleOpenLinkModal = (st: User) => {
     setLinkingStudent(st);
-    // Find matching semester object by ID or by name
-    const semMatch = effectiveSemesters.find(s => 
-      s.id === st.semestre || 
-      (s.nombre && s.nombre.toLowerCase().trim() === (st.semestre || '').toLowerCase().trim())
+    const semMatch = effectiveSemesters.find(s =>
+      areSemestersEquivalent(s.id, st.semestre, effectiveSemesters)
     );
-    const initialSemId = semMatch ? semMatch.id : (st.semestre || '');
+    let initialSemId = semMatch ? semMatch.id : (isBlankSemesterValue(st.semestre) ? '' : (st.semestre || ''));
+
+    // For teachers, default to student's semester if it's in teacher's semesters, otherwise first teacher semester
+    if (isTeacher) {
+      const studentSemAllowed = initialSemId && assignableSemesters.some(s => areSemestersEquivalent(s.id, initialSemId, effectiveSemesters));
+      if (!studentSemAllowed) {
+        initialSemId = assignableSemesters[0]?.id || '';
+      }
+    }
     setSelectedSemesterId(initialSemId);
 
-    // Sanitize current student's asignaturas to remove any phantom IDs like 1a098f29063_36705202
-    const validSubIds = (st.asignaturas || []).filter(asgId => 
+    // Sanitize current student's asignaturas to remove any phantom IDs
+    const validSubIds = (st.asignaturas || []).filter(asgId =>
       asgId !== '1a098f29063_36705202' &&
       asgId !== '1a098f1b4d4_ae34adfd' &&
       asgId !== '1a098efffdd_ce06e4fb' &&
-      effectiveSubjects.some(s => s.id === asgId || (s.nombre || '').toLowerCase().trim() === asgId.toLowerCase().trim())
+      effectiveSubjects.some(s => s.id === asgId || normalizeString(s.nombre) === normalizeString(asgId))
     ).map(asgId => {
-      const match = effectiveSubjects.find(s => s.id === asgId || (s.nombre || '').toLowerCase().trim() === asgId.toLowerCase().trim());
+      const match = effectiveSubjects.find(s => s.id === asgId || normalizeString(s.nombre) === normalizeString(asgId));
       return match ? match.id : asgId;
     });
 
-    // If student has a semester, but no valid subjects selected yet, preselect the subjects of that semester
-    if (validSubIds.length === 0 && semMatch) {
-      const semSubIds = effectiveSubjects
-        .filter(s => areSemestersEquivalent(s.semestre, semMatch.id, effectiveSemesters))
+    const scopedValidSubIds = isTeacher
+      ? validSubIds.filter(id => teacherSubjectIds.has(id))
+      : validSubIds;
+
+    // If student has no selected subjects in scope yet and we have a semester, preselect assignable subjects of that semester
+    if (scopedValidSubIds.length === 0 && initialSemId) {
+      const semSubIds = assignableSubjects
+        .filter(s => areSemestersEquivalent(s.semestre, initialSemId, effectiveSemesters))
         .map(s => s.id);
       setSelectedSubjectIds(semSubIds);
     } else {
-      setSelectedSubjectIds(validSubIds);
+      setSelectedSubjectIds(scopedValidSubIds);
     }
 
     setLinkSearchQuery('');
@@ -150,13 +275,17 @@ export default function Estudiantes({
   const handleSemesterChange = (newSemId: string) => {
     setSelectedSemesterId(newSemId);
     if (newSemId) {
-      const semesterSubIds = effectiveSubjects
+      const semesterSubIds = assignableSubjects
         .filter(s => areSemestersEquivalent(s.semestre, newSemId, effectiveSemesters))
         .map(s => s.id);
-      
-      // Auto-assign semester subjects if student currently has 0 subjects selected
-      if (selectedSubjectIds.length === 0) {
-        setSelectedSubjectIds(semesterSubIds);
+
+      if (selectedSubjectIds.length === 0 || isTeacher) {
+        // Keep selected subjects that belong to this semester or preselect teacher's subjects for the chosen semester
+        const existingInSem = selectedSubjectIds.filter(id => {
+          const sub = assignableSubjects.find(s => s.id === id);
+          return sub ? areSemestersEquivalent(sub.semestre, newSemId, effectiveSemesters) : false;
+        });
+        setSelectedSubjectIds(existingInSem.length > 0 ? existingInSem : semesterSubIds);
       }
       setFilterBySemesterOnly(true);
     }
@@ -166,13 +295,34 @@ export default function Estudiantes({
     e.preventDefault();
     if (!linkingStudent) return;
 
-    // Filter out any phantom IDs before saving
-    const cleanSubjectIds = selectedSubjectIds.filter(id => 
+    // Filter out any phantom IDs before saving and keep within allowed scope
+    const cleanSelectedIds = selectedSubjectIds.filter(id =>
       id !== '1a098f29063_36705202' &&
       id !== '1a098f1b4d4_ae34adfd' &&
       id !== '1a098efffdd_ce06e4fb' &&
-      effectiveSubjects.some(s => s.id === id)
+      assignableSubjects.some(s => s.id === id)
     );
+
+    // For teachers, preserve subjects assigned by other teachers that belong to the selected semester
+    const preservedOtherTeacherIds = isTeacher
+      ? (linkingStudent.asignaturas || [])
+          .map(asgId => {
+            const match = effectiveSubjects.find(s => s.id === asgId || normalizeString(s.nombre) === normalizeString(asgId));
+            return match ? match.id : asgId;
+          })
+          .filter(id => {
+            if (teacherSubjectIds.has(id)) return false;
+            const subObj = effectiveSubjects.find(s => s.id === id);
+            if (!subObj) return false;
+            if (selectedSemesterId && !isBlankSemesterValue(subObj.semestre)) {
+              return areSemestersEquivalent(subObj.semestre, selectedSemesterId, effectiveSemesters);
+            }
+            return true;
+          })
+      : [];
+
+    const finalSubjectIds = Array.from(new Set([...preservedOtherTeacherIds, ...cleanSelectedIds]));
+    const { totalLinkedParciales } = ensureParcialesForSubjects(cleanSelectedIds, selectedSemesterId);
 
     let updatedStudent: User | null = null;
     const nextUsers = users.map(u => {
@@ -180,7 +330,7 @@ export default function Estudiantes({
         updatedStudent = {
           ...u,
           semestre: selectedSemesterId || undefined,
-          asignaturas: cleanSubjectIds,
+          asignaturas: finalSubjectIds,
           actualizado: now()
         };
         return updatedStudent;
@@ -201,7 +351,10 @@ export default function Estudiantes({
         }
       } catch (err) {}
     }
-    toast(`Materias y período académico asignados correctamente a ${linkingStudent.nombre}`, 'success');
+    toast(
+      `Se asignaron ${cleanSelectedIds.length} materia(s) a ${linkingStudent.nombre} (${totalLinkedParciales} parciales vinculados automáticamente).`,
+      'success'
+    );
     setIsLinkModalOpen(false);
     setLinkingStudent(null);
   };
@@ -214,7 +367,7 @@ export default function Estudiantes({
 
   const handleSelectAllInSemester = (semesterId: string) => {
     if (!semesterId) return;
-    const semesterSubIds = effectiveSubjects
+    const semesterSubIds = assignableSubjects
       .filter(s => areSemestersEquivalent(s.semestre, semesterId, effectiveSemesters))
       .map(s => s.id);
     setSelectedSubjectIds(prev => Array.from(new Set([...prev, ...semesterSubIds])));
@@ -222,7 +375,7 @@ export default function Estudiantes({
 
   const handleReplaceWithSemesterSubjects = (semesterId: string) => {
     if (!semesterId) return;
-    const semesterSubIds = effectiveSubjects
+    const semesterSubIds = assignableSubjects
       .filter(s => areSemestersEquivalent(s.semestre, semesterId, effectiveSemesters))
       .map(s => s.id);
     setSelectedSubjectIds(semesterSubIds);
@@ -230,6 +383,105 @@ export default function Estudiantes({
 
   const handleClearSelectedSubjects = () => {
     setSelectedSubjectIds([]);
+  };
+
+  const handleOpenBulkAssignModal = () => {
+    const initialSem = (semesterFilter !== 'todos' && semesterFilter !== 'sin_semestre' &&
+      assignableSemesters.some(s => areSemestersEquivalent(s.id, semesterFilter, effectiveSemesters)))
+      ? semesterFilter
+      : (assignableSemesters[0]?.id || '');
+
+    setBulkSemesterId(initialSem);
+    const semSubs = initialSem
+      ? assignableSubjects.filter(s => areSemestersEquivalent(s.semestre, initialSem, effectiveSemesters)).map(s => s.id)
+      : [];
+    setBulkSubjectIds(semSubs);
+
+    const matchingStudents = users
+      .filter(u => u.rol === 'estudiante' && initialSem && areSemestersEquivalent(u.semestre, initialSem, effectiveSemesters))
+      .map(u => u.id);
+    setBulkStudentIds(matchingStudents);
+    setBulkIncludeNoSemester(true);
+    setBulkStudentSearch('');
+    setIsBulkAssignModalOpen(true);
+  };
+
+  const handleBulkSemesterChange = (newSemId: string) => {
+    setBulkSemesterId(newSemId);
+    const semSubs = newSemId
+      ? assignableSubjects.filter(s => areSemestersEquivalent(s.semestre, newSemId, effectiveSemesters)).map(s => s.id)
+      : [];
+    setBulkSubjectIds(semSubs);
+    const matchingStudents = users
+      .filter(u => u.rol === 'estudiante' && newSemId && areSemestersEquivalent(u.semestre, newSemId, effectiveSemesters))
+      .map(u => u.id);
+    setBulkStudentIds(matchingStudents);
+  };
+
+  const handleSaveBulkAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkSemesterId) {
+      toast('Selecciona un semestre para realizar la asignación.', 'warning');
+      return;
+    }
+    if (bulkSubjectIds.length === 0) {
+      toast('Selecciona al menos una materia del semestre para asignar.', 'warning');
+      return;
+    }
+    if (bulkStudentIds.length === 0) {
+      toast('Selecciona al menos un estudiante del listado.', 'warning');
+      return;
+    }
+
+    setIsBulkSaving(true);
+    try {
+      const targetStudentSet = new Set(bulkStudentIds);
+      const { totalLinkedParciales } = ensureParcialesForSubjects(bulkSubjectIds, bulkSemesterId);
+      const changedUsers: User[] = [];
+
+      const nextUsers = users.map(u => {
+        if (u.rol !== 'estudiante' || !targetStudentSet.has(u.id)) return u;
+
+        const existingCompatibleIds = (u.asignaturas || [])
+          .map(asgId => {
+            const match = effectiveSubjects.find(s => s.id === asgId || normalizeString(s.nombre) === normalizeString(asgId));
+            return match ? match.id : asgId;
+          })
+          .filter(id => {
+            const subObj = effectiveSubjects.find(s => s.id === id);
+            if (!subObj) return false;
+            if (!isBlankSemesterValue(subObj.semestre)) {
+              return areSemestersEquivalent(subObj.semestre, bulkSemesterId, effectiveSemesters);
+            }
+            return true;
+          });
+
+        const mergedAsignaturas = Array.from(new Set([...existingCompatibleIds, ...bulkSubjectIds]));
+        const updatedStudent: User = {
+          ...u,
+          semestre: bulkSemesterId,
+          asignaturas: mergedAsignaturas,
+          actualizado: now(),
+        };
+        changedUsers.push(updatedStudent);
+        return updatedStudent;
+      });
+
+      onUpdateUsers(nextUsers);
+      if (changedUsers.length > 0) {
+        await uploadUsersBatchToSupabase(changedUsers).catch(() => {
+          changedUsers.forEach(cu => saveDocToSupabase('users', cu).catch(() => {}));
+        });
+      }
+
+      toast(
+        `¡Listo! Se asignaron ${bulkSubjectIds.length} materia(s) (${totalLinkedParciales} parciales vinculados) a ${changedUsers.length} estudiante(s).`,
+        'success'
+      );
+      setIsBulkAssignModalOpen(false);
+    } finally {
+      setIsBulkSaving(false);
+    }
   };
 
   // Batch import modal states
@@ -242,12 +494,22 @@ export default function Estudiantes({
 
   const estudiantes = users.filter(u => u.rol === 'estudiante');
 
-  const filteredEstudiantes = estudiantes.filter(e => 
-    e.nombre.toLowerCase().includes(query.toLowerCase()) || 
-    e.email.toLowerCase().includes(query.toLowerCase()) ||
-    (e.cedula && e.cedula.toLowerCase().includes(query.toLowerCase())) ||
-    (e.codigo && e.codigo.toLowerCase().includes(query.toLowerCase()))
-  );
+  const filteredEstudiantes = estudiantes.filter(e => {
+    if (semesterFilter === 'sin_semestre') {
+      if (!isBlankSemesterValue(e.semestre)) return false;
+    } else if (semesterFilter !== 'todos') {
+      if (!areSemestersEquivalent(e.semestre, semesterFilter, effectiveSemesters)) return false;
+    }
+
+    const q = query.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      e.nombre.toLowerCase().includes(q) || 
+      e.email.toLowerCase().includes(q) ||
+      (e.cedula && e.cedula.toLowerCase().includes(q)) ||
+      (e.codigo && e.codigo.toLowerCase().includes(q))
+    );
+  });
 
   const activeItemsPerPage = itemsPerPage === 'all' ? (filteredEstudiantes.length || 1) : itemsPerPage;
   const totalPages = Math.ceil(filteredEstudiantes.length / activeItemsPerPage) || 1;
@@ -549,85 +811,189 @@ Enlace del portal: ${window.location.origin}`;
       <div className="page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
         <div>
           <h2 className="page-title text-2xl font-bold tracking-tight text-slate-900" style={{ color: 'var(--gray-900)' }}>
-            Matrícula de Estudiantes
+            {isTeacher ? 'Estudiantes y Asignación de Materias' : 'Matrícula de Estudiantes'}
           </h2>
           <div className="page-sub text-sm font-medium mt-1 text-slate-500 font-sans">
-            Gestiona la admisión, matrícula y consulta los historiales de notas correspondientes ({estudiantes.length} registrados)
+            {isTeacher
+              ? `Asigna tus materias (${teacherAssignedSubjects.length}) a estudiantes de tus semestres con vinculación automática de parciales`
+              : `Gestiona la admisión, matrícula y consulta los historiales de notas correspondientes (${estudiantes.length} registrados)`}
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={handleSyncAllStudents}
-            disabled={isSyncingSupabase}
-            className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-bold border border-emerald-200 transition-all cursor-pointer text-xs disabled:opacity-50"
-            title="Sincronizar y subir todos los estudiantes a Supabase (PostgreSQL)"
-          >
-            <Sparkles className={`w-4 h-4 text-emerald-600 ${isSyncingSupabase ? 'animate-spin' : ''}`} />
-            <span>{isSyncingSupabase ? 'Sincronizando...' : 'Subir a BD'}</span>
-          </button>
-
-          {onDeduplicateStudents && (
+          {assignableSubjects.length > 0 && (
             <button
               type="button"
-              onClick={onDeduplicateStudents}
-              className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-amber-800 bg-amber-50 hover:bg-amber-100 font-bold border border-amber-200 transition-all cursor-pointer text-xs shadow-xs"
-              title="Detectar y unificar estudiantes repetidos enviando duplicados a la papelera sin perder historial"
+              onClick={handleOpenBulkAssignModal}
+              className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-violet-800 bg-violet-50 hover:bg-violet-100 font-bold border border-violet-200 transition-all cursor-pointer text-xs shadow-xs"
+              title="Asignar tus materias a varios estudiantes de un semestre a la vez"
             >
-              <RefreshCw className="w-4 h-4 text-amber-600" />
-              <span>Deduplicar Estudiantes</span>
+              <Layers className="w-4 h-4 text-violet-600" />
+              <span>Asignación Masiva por Semestre</span>
             </button>
           )}
 
-          <button
-            onClick={() => setIsBatchModalOpen(true)}
-            className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 bg-slate-100 hover:bg-slate-200 font-bold border border-slate-200 transition-all cursor-pointer text-xs"
-            title="Ingresa múltiples nombres a la vez"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Carga Masiva</span>
-          </button>
+          {!isTeacher && (
+            <>
+              <button
+                type="button"
+                onClick={handleSyncAllStudents}
+                disabled={isSyncingSupabase}
+                className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-bold border border-emerald-200 transition-all cursor-pointer text-xs disabled:opacity-50"
+                title="Sincronizar y subir todos los estudiantes a Supabase (PostgreSQL)"
+              >
+                <Sparkles className={`w-4 h-4 text-emerald-600 ${isSyncingSupabase ? 'animate-spin' : ''}`} />
+                <span>{isSyncingSupabase ? 'Sincronizando...' : 'Subir a BD'}</span>
+              </button>
 
-          <button
-            onClick={handleExportBackup}
-            className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 bg-white hover:bg-slate-50 font-bold border border-slate-200 transition-all cursor-pointer text-xs"
-            title="Descargar copia de seguridad en JSON"
-          >
-            <Download className="w-4 h-4 text-indigo-600" />
-            <span>Exportar Copia</span>
-          </button>
+              {onDeduplicateStudents && (
+                <button
+                  type="button"
+                  onClick={onDeduplicateStudents}
+                  className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-amber-800 bg-amber-50 hover:bg-amber-100 font-bold border border-amber-200 transition-all cursor-pointer text-xs shadow-xs"
+                  title="Detectar y unificar estudiantes repetidos enviando duplicados a la papelera sin perder historial"
+                >
+                  <RefreshCw className="w-4 h-4 text-amber-600" />
+                  <span>Deduplicar Estudiantes</span>
+                </button>
+              )}
 
-          <label
-            className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 bg-white hover:bg-slate-50 font-bold border border-slate-200 transition-all cursor-pointer text-xs"
-            title="Restaurar lista desde archivo JSON"
-          >
-            <Upload className="w-4 h-4 text-violet-600" />
-            <span>Restaurar Copia</span>
-            <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
-          </label>
+              <button
+                onClick={() => setIsBatchModalOpen(true)}
+                className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 bg-slate-100 hover:bg-slate-200 font-bold border border-slate-200 transition-all cursor-pointer text-xs"
+                title="Ingresa múltiples nombres a la vez"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <span>Carga Masiva</span>
+              </button>
 
-          <button
-            onClick={handleOpenCreateModal}
-            className="btn btn-primary flex items-center gap-1.5 px-4.5 py-2 rounded-xl text-white font-semibold shadow hover:scale-[1.02] transition-transform cursor-pointer shrink-0 text-xs sm:text-sm"
-            style={{ backgroundColor: 'var(--primary)' }}
-          >
-            <Plus className="w-4 h-4" />
-            <span>Matricular estudiante</span>
-          </button>
+              <button
+                onClick={handleExportBackup}
+                className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 bg-white hover:bg-slate-50 font-bold border border-slate-200 transition-all cursor-pointer text-xs"
+                title="Descargar copia de seguridad en JSON"
+              >
+                <Download className="w-4 h-4 text-indigo-600" />
+                <span>Exportar Copia</span>
+              </button>
+
+              <label
+                className="btn flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 bg-white hover:bg-slate-50 font-bold border border-slate-200 transition-all cursor-pointer text-xs"
+                title="Restaurar lista desde archivo JSON"
+              >
+                <Upload className="w-4 h-4 text-violet-600" />
+                <span>Restaurar Copia</span>
+                <input type="file" accept=".json" onChange={handleImportBackup} className="hidden" />
+              </label>
+
+              <button
+                onClick={handleOpenCreateModal}
+                className="btn btn-primary flex items-center gap-1.5 px-4.5 py-2 rounded-xl text-white font-semibold shadow hover:scale-[1.02] transition-transform cursor-pointer shrink-0 text-xs sm:text-sm"
+                style={{ backgroundColor: 'var(--primary)' }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>Matricular estudiante</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
+      {isTeacher && (
+        <div className={`mb-5 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          teacherAssignedSubjects.length > 0
+            ? 'bg-indigo-50/70 border-indigo-200'
+            : 'bg-amber-50 border-amber-200'
+        }`}>
+          <div className="flex items-start gap-3">
+            <span className={`p-2 rounded-xl shrink-0 ${
+              teacherAssignedSubjects.length > 0 ? 'bg-indigo-600 text-white' : 'bg-amber-500 text-white'
+            }`}>
+              <GraduationCap className="w-5 h-5" />
+            </span>
+            <div>
+              <p className="text-xs font-extrabold text-slate-900">
+                {teacherAssignedSubjects.length > 0
+                  ? `Panel Docente: ${teacherAssignedSubjects.length} materia(s) asignadas en ${assignableSemesters.length} semestre(s)`
+                  : 'Aún no tienes materias asignadas'}
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                {teacherAssignedSubjects.length > 0
+                  ? 'Puedes asignar tus materias directamente a los estudiantes de tus semestres (individualmente o por semestre). Los parciales y exámenes de cada materia se vinculan automáticamente.'
+                  : 'Solicita al administrador que te asigne tus materias en el módulo de Asignaturas para poder matricular estudiantes en ellas.'}
+              </p>
+              {assignableSemesters.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => { setSemesterFilter('todos'); setCurrentPage(1); }}
+                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
+                      semesterFilter === 'todos'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setSemesterFilter('sin_semestre'); setCurrentPage(1); }}
+                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
+                      semesterFilter === 'sin_semestre'
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'
+                    }`}
+                  >
+                    Sin semestre (Nuevos)
+                  </button>
+                  {assignableSemesters.map(sem => {
+                    const activeChip = semesterFilter === sem.id;
+                    return (
+                      <button
+                        key={sem.id}
+                        type="button"
+                        onClick={() => { setSemesterFilter(sem.id); setCurrentPage(1); }}
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border transition cursor-pointer ${
+                          activeChip
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                        }`}
+                      >
+                        {sem.nombre}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* FILTER CONTROLS */}
       <div className="filter-tools flex flex-col sm:flex-row gap-3.5 mb-5 items-center justify-between">
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="absolute left-2.5 top-2.5 w-4.5 h-4.5 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Buscar por nombre, correo o cédula..."
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            className="w-full pl-9 p-2.5 text-xs font-semibold rounded-xl border border-slate-200 outline-none focus:border-indigo-550 bg-white"
-          />
+        <div className="flex flex-col sm:flex-row gap-2.5 w-full sm:w-auto flex-1">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="absolute left-2.5 top-2.5 w-4.5 h-4.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Buscar por nombre, correo o cédula..."
+              value={query}
+              onChange={e => { setQuery(e.target.value); setCurrentPage(1); }}
+              className="w-full pl-9 p-2.5 text-xs font-semibold rounded-xl border border-slate-200 outline-none focus:border-indigo-550 bg-white"
+            />
+          </div>
+          <select
+            value={semesterFilter}
+            onChange={e => { setSemesterFilter(e.target.value); setCurrentPage(1); }}
+            className="p-2.5 text-xs font-bold border border-slate-200 rounded-xl bg-white outline-none focus:border-indigo-500 text-slate-700 cursor-pointer"
+          >
+            <option value="todos">Todos los semestres</option>
+            <option value="sin_semestre">Sin semestre asignado</option>
+            {effectiveSemesters.map(sem => (
+              <option key={sem.id} value={sem.id}>
+                {sem.nombre}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs text-slate-500">
@@ -730,26 +1096,32 @@ Enlace del portal: ${window.location.origin}`;
                     <td className="py-4 px-4 text-xs text-slate-400">{fmtDate(st.creado)}</td>
                     <td className="py-4 px-4 text-right">
                       <div className="inline-flex gap-1.5 items-center justify-end">
-                        <button
-                          type="button"
-                          onClick={() => copyStudentCredentials(st)}
-                          className="btn text-xs px-2.5 py-1.5 rounded-lg border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 flex items-center gap-1 cursor-pointer font-bold shrink-0 shadow-2xs"
-                          title="Copiar correo, código y contraseña para enviar al estudiante"
-                        >
-                          <KeyRound className="w-3.5 h-3.5 text-cyan-600" />
-                          <span>Credenciales</span>
-                        </button>
-                        <button
-                          onClick={() => handleOpenPermModal(st)}
-                          className="btn text-xs px-2.5 py-1.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 flex items-center gap-1 cursor-pointer font-bold shrink-0 shadow-xs"
-                          title="Configurar categorías y permisos de acceso para este estudiante"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-                          <span>Permisos</span>
-                        </button>
+                        {!isTeacher && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => copyStudentCredentials(st)}
+                              className="btn text-xs px-2.5 py-1.5 rounded-lg border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-900 flex items-center gap-1 cursor-pointer font-bold shrink-0 shadow-2xs"
+                              title="Copiar correo, código y contraseña para enviar al estudiante"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-cyan-600" />
+                              <span>Credenciales</span>
+                            </button>
+                            <button
+                              onClick={() => handleOpenPermModal(st)}
+                              className="btn text-xs px-2.5 py-1.5 rounded border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 flex items-center gap-1 cursor-pointer font-bold shrink-0 shadow-xs"
+                              title="Configurar categorías y permisos de acceso para este estudiante"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                              <span>Permisos</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           onClick={() => handleOpenLinkModal(st)}
-                          className="btn text-xs px-2.5 py-1.5 rounded border border-violet-205 bg-violet-50 hover:bg-violet-100 text-violet-700 flex items-center gap-1 cursor-pointer font-bold shrink-0 shadow-sm"
+                          disabled={isTeacher && assignableSubjects.length === 0}
+                          className="btn text-xs px-2.5 py-1.5 rounded border border-violet-205 bg-violet-50 hover:bg-violet-100 text-violet-700 flex items-center gap-1 cursor-pointer font-bold shrink-0 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={isTeacher ? 'Asignar mis materias a este estudiante' : 'Asignar semestre y materias'}
                         >
                           <GraduationCap className="w-3.5 h-3.5 text-violet-600" />
                           <span>Asignar</span>
@@ -762,39 +1134,43 @@ Enlace del portal: ${window.location.origin}`;
                           <BookOpen className="w-3.5 h-3.5" />
                           <span>Historial</span>
                         </button>
-                        <button
-                          onClick={() => handleOpenEditModal(st)}
-                          className="p-1 rounded border border-slate-200 hover:bg-slate-100 text-slate-500 cursor-pointer"
-                          title="Editar estudiante"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        {confirmDeleteId === st.id ? (
-                          <div className="flex items-center gap-1">
+                        {!isTeacher && (
+                          <>
                             <button
-                              onClick={() => {
-                                handleDelete(st.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                              onClick={() => handleOpenEditModal(st)}
+                              className="p-1 rounded border border-slate-200 hover:bg-slate-100 text-slate-500 cursor-pointer"
+                              title="Editar estudiante"
                             >
-                              Sí
+                              <Edit2 className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 cursor-pointer"
-                            >
-                              No
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setConfirmDeleteId(st.id)}
-                            className="p-1 rounded border border-rose-225 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
-                            title="Eliminar estudiante"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                            {confirmDeleteId === st.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => {
+                                    handleDelete(st.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                                >
+                                  Sí
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => setConfirmDeleteId(st.id)}
+                                className="p-1 rounded border border-rose-225 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                title="Eliminar estudiante"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </td>
@@ -1036,7 +1412,7 @@ Enlace del portal: ${window.location.origin}`;
                 <div className="flex items-center justify-between flex-wrap gap-1">
                   <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                     <GraduationCap className="w-4 h-4 text-indigo-600" />
-                    <span>Ciclo o Semestre Académico <span className="text-red-500">*</span></span>
+                    <span>{isTeacher ? 'Tus Semestres Asignados' : 'Ciclo o Semestre Académico'} <span className="text-red-500">*</span></span>
                   </label>
                   {selectedSemesterId && (
                     <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
@@ -1051,12 +1427,21 @@ Enlace del portal: ${window.location.origin}`;
                   className="form-control w-full p-2.5 border border-slate-300 rounded-xl text-xs sm:text-sm focus:outline-indigo-500 bg-white font-semibold text-slate-800"
                 >
                   <option value="">Selecciona un semestre o período académico...</option>
-                  {effectiveSemesters.map(s => (
+                  {assignableSemesters.map(s => (
                     <option key={s.id} value={s.id}>
                       {s.nombre} {s.nivel ? `— ${s.nivel}` : ''} {s.estado === 'activo' ? '(Activo)' : ''}
                     </option>
                   ))}
                 </select>
+
+                {isTeacher && linkingStudent.semestre && selectedSemesterId && !areSemestersEquivalent(linkingStudent.semestre, selectedSemesterId, effectiveSemesters) && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      El estudiante figura actualmente en <strong>{effectiveSemesters.find(s => areSemestersEquivalent(s.id, linkingStudent.semestre, effectiveSemesters))?.nombre || linkingStudent.semestre}</strong>. Al guardar, se matriculará en el semestre seleccionado con tus materias.
+                    </span>
+                  </p>
+                )}
 
                 {selectedSemesterId && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1065,7 +1450,7 @@ Enlace del portal: ${window.location.origin}`;
                       onClick={() => handleReplaceWithSemesterSubjects(selectedSemesterId)}
                       className="text-xs px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold hover:bg-indigo-700 cursor-pointer shadow-xs transition"
                     >
-                      ✓ Asignar materias de este semestre
+                      ✓ Asignar {isTeacher ? 'mis ' : ''}materias de este semestre
                     </button>
                     <button
                       type="button"
@@ -1083,7 +1468,7 @@ Enlace del portal: ${window.location.origin}`;
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Materias Seleccionadas ({selectedSubjectIds.length})</span>
+                    <span>{isTeacher ? 'Tus Materias Seleccionadas' : 'Materias Seleccionadas'} ({selectedSubjectIds.length})</span>
                   </span>
                   {selectedSubjectIds.length > 0 && (
                     <button
@@ -1121,9 +1506,30 @@ Enlace del portal: ${window.location.origin}`;
                   </div>
                 ) : (
                   <p className="text-xs text-amber-600 bg-amber-50 p-2 rounded-lg border border-amber-200 font-medium">
-                    ⚠️ Ninguna materia seleccionada. El estudiante no podrá ver ni presentar evaluaciones hasta que tenga materias asignadas.
+                    ⚠️ Ninguna materia seleccionada. El estudiante no podrá ver evaluaciones de {isTeacher ? 'tus asignaturas' : 'este curso'} hasta que tenga materias asignadas.
                   </p>
                 )}
+
+                {isTeacher && (() => {
+                  const otherSubjects = (linkingStudent.asignaturas || [])
+                    .map(asgId => effectiveSubjects.find(s => s.id === asgId || normalizeString(s.nombre) === normalizeString(asgId)))
+                    .filter((s): s is Subject => Boolean(s && !teacherSubjectIds.has(s.id) && (!selectedSemesterId || isBlankSemesterValue(s.semestre) || areSemestersEquivalent(s.semestre, selectedSemesterId, effectiveSemesters))));
+                  if (otherSubjects.length === 0) return null;
+                  return (
+                    <div className="p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                        Otras materias ya inscritas (se conservan intactas):
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {otherSubjects.map(os => (
+                          <span key={os.id} className="text-[10px] font-semibold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                            {os.nombre}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* View filter tabs & search */}
@@ -1150,7 +1556,7 @@ Enlace del portal: ${window.location.origin}`;
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Todas las materias ({effectiveSubjects.length})
+                      {isTeacher ? `Todas mis materias (${assignableSubjects.length})` : `Todas las materias (${assignableSubjects.length})`}
                     </button>
                   </div>
 
@@ -1168,7 +1574,7 @@ Enlace del portal: ${window.location.origin}`;
 
                 {/* Subject checklist */}
                 <div className="border border-slate-200 rounded-2xl max-h-56 overflow-y-auto divide-y divide-slate-100 bg-white p-1">
-                  {effectiveSubjects
+                  {assignableSubjects
                     .filter(sub => {
                       const q = linkSearchQuery.toLowerCase().trim();
                       const nameMatch = !q || sub.nombre.toLowerCase().includes(q) || (sub.codigo || '').toLowerCase().includes(q);
@@ -1181,6 +1587,8 @@ Enlace del portal: ${window.location.origin}`;
                     })
                     .map(sub => {
                       const isChecked = selectedSubjectIds.includes(sub.id);
+                      const subParcialesCount = getParcialesForSubject(sub.id).length;
+                      const subExamsCount = getActiveExamsForSubject(sub.id).length;
                       return (
                         <label 
                           key={sub.id} 
@@ -1207,9 +1615,13 @@ Enlace del portal: ${window.location.origin}`;
                                   {sub.semestre}
                                 </span>
                               )}
-                              {sub.nivel && (
-                                <span className="text-[9px] text-slate-400 truncate">
-                                  • {sub.nivel}
+                              <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                                <Milestone className="w-2.5 h-2.5" />
+                                {subParcialesCount > 0 ? `${subParcialesCount} parcial(es) vinculados` : 'Auto-creará 2 parciales'}
+                              </span>
+                              {subExamsCount > 0 && (
+                                <span className="text-[9px] font-bold text-sky-700 bg-sky-50 px-1.5 py-0.2 rounded border border-sky-200">
+                                  {subExamsCount} examen(es) act.
                                 </span>
                               )}
                             </div>
@@ -1222,7 +1634,7 @@ Enlace del portal: ${window.location.origin}`;
 
               <div className="modal-footer border-t border-slate-100 flex items-center justify-between pt-3 mt-4 bg-slate-50 rounded-b-3xl -mx-5 -mb-5 md:-mx-6 md:-mb-6 p-4">
                 <span className="text-xs text-slate-500 font-medium">
-                  {selectedSubjectIds.length} materias asignadas
+                  {selectedSubjectIds.length} materias seleccionadas · parciales automáticos
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1241,6 +1653,236 @@ Enlace del portal: ${window.location.origin}`;
                     style={{ backgroundColor: 'var(--primary)' }}
                   >
                     Guardar Asignación
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ASIGNACIÓN MASIVA POR SEMESTRE (DOCENTE / ADMIN) */}
+      {isBulkAssignModalOpen && (
+        <div className="modal-overlay fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[200] p-4 text-left animate-fade-in">
+          <div className="modal bg-white rounded-3xl shadow-2xl w-full max-w-2xl theme-bg-surface overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="modal-header border-b border-slate-100 p-5 flex items-center justify-between bg-slate-50 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="modal-title font-extrabold text-slate-900 text-base md:text-lg leading-tight">
+                    Asignación Masiva por Semestre
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    Asigna tus materias a múltiples estudiantes de un semestre y vincula automáticamente sus parciales
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkAssignModalOpen(false)}
+                className="modal-close bg-white border border-slate-200 hover:bg-slate-100 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBulkAssignment} className="modal-body p-5 md:p-6 space-y-4 overflow-y-auto flex-1 font-sans">
+              {/* Step 1: Select semester */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <GraduationCap className="w-4 h-4 text-indigo-600" />
+                  <span>1. Semestre a asignar <span className="text-red-500">*</span></span>
+                </label>
+                <select
+                  required
+                  value={bulkSemesterId}
+                  onChange={e => handleBulkSemesterChange(e.target.value)}
+                  className="form-control w-full p-2.5 border border-slate-300 rounded-xl text-xs sm:text-sm focus:outline-indigo-500 bg-white font-semibold text-slate-800"
+                >
+                  <option value="">Selecciona uno de tus semestres asignados...</option>
+                  {assignableSemesters.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.nombre} {s.nivel ? `— ${s.nivel}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Step 2: Subjects in that semester */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>2. Materias a vincular ({bulkSubjectIds.length})</span>
+                  </span>
+                  {bulkSemesterId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allSemSubIds = assignableSubjects
+                          .filter(s => areSemestersEquivalent(s.semestre, bulkSemesterId, effectiveSemesters))
+                          .map(s => s.id);
+                        setBulkSubjectIds(bulkSubjectIds.length === allSemSubIds.length ? [] : allSemSubIds);
+                      }}
+                      className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      Alternar todas
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1">
+                  {assignableSubjects
+                    .filter(s => !bulkSemesterId || areSemestersEquivalent(s.semestre, bulkSemesterId, effectiveSemesters))
+                    .map(sub => {
+                      const checked = bulkSubjectIds.includes(sub.id);
+                      const parcCount = getParcialesForSubject(sub.id).length;
+                      return (
+                        <label
+                          key={sub.id}
+                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition text-xs ${
+                            checked ? 'bg-indigo-50/70 border-indigo-300' : 'bg-white border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => setBulkSubjectIds(prev => prev.includes(sub.id) ? prev.filter(id => id !== sub.id) : [...prev, sub.id])}
+                            className="w-4 h-4 rounded text-indigo-600 mt-0.5 shrink-0 cursor-pointer"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 truncate">{sub.nombre}</p>
+                            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                              {sub.codigo && <span className="font-mono text-[9px] text-indigo-700 bg-indigo-50 px-1 rounded">{sub.codigo}</span>}
+                              <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 rounded border border-emerald-200">
+                                {parcCount > 0 ? `${parcCount} parciales` : 'Auto-crea 2 parciales'}
+                              </span>
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Step 3: Students checklist */}
+              {(() => {
+                const candidateStudents = estudiantes.filter(st => {
+                  const matchesSem = bulkSemesterId && areSemestersEquivalent(st.semestre, bulkSemesterId, effectiveSemesters);
+                  const isNoSem = isBlankSemesterValue(st.semestre);
+                  if (!matchesSem && !(bulkIncludeNoSemester && isNoSem)) return false;
+                  const q = bulkStudentSearch.toLowerCase().trim();
+                  if (!q) return true;
+                  return st.nombre.toLowerCase().includes(q) || st.email.toLowerCase().includes(q) || (st.codigo || '').toLowerCase().includes(q);
+                });
+
+                return (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>3. Estudiantes seleccionados ({bulkStudentIds.length} de {candidateStudents.length})</span>
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bulkIncludeNoSemester}
+                            onChange={e => setBulkIncludeNoSemester(e.target.checked)}
+                            className="w-3.5 h-3.5 rounded text-indigo-600 cursor-pointer"
+                          />
+                          <span>Incluir nuevos sin semestre</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const visibleIds = candidateStudents.map(c => c.id);
+                            const allSelected = visibleIds.length > 0 && visibleIds.every(id => bulkStudentIds.includes(id));
+                            setBulkStudentIds(allSelected ? [] : visibleIds);
+                          }}
+                          className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                        >
+                          Seleccionar visibles
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      <input
+                        type="text"
+                        placeholder="Filtrar estudiante por nombre, correo o código..."
+                        value={bulkStudentSearch}
+                        onChange={e => setBulkStudentSearch(e.target.value)}
+                        className="w-full text-xs p-2 pl-8 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-indigo-500"
+                      />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                    </div>
+
+                    <div className="border border-slate-200 rounded-2xl max-h-48 overflow-y-auto divide-y divide-slate-100 bg-white p-1">
+                      {candidateStudents.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-slate-400">
+                          No hay estudiantes en este semestre o sin semestre asignado.
+                        </div>
+                      ) : (
+                        candidateStudents.map(st => {
+                          const checked = bulkStudentIds.includes(st.id);
+                          const stSemName = effectiveSemesters.find(s => areSemestersEquivalent(s.id, st.semestre, effectiveSemesters))?.nombre || st.semestre || 'Sin semestre';
+                          return (
+                            <label
+                              key={st.id}
+                              className={`flex items-center justify-between gap-3 p-2.5 rounded-xl text-xs cursor-pointer hover:bg-slate-50 transition ${
+                                checked ? 'bg-emerald-50/60 border border-emerald-200' : 'border border-transparent'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => setBulkStudentIds(prev => prev.includes(st.id) ? prev.filter(id => id !== st.id) : [...prev, st.id])}
+                                  className="w-4 h-4 rounded text-emerald-600 shrink-0 cursor-pointer"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-900 truncate">{st.nombre}</p>
+                                  <p className="text-[10px] text-slate-400 truncate">{st.email}</p>
+                                </div>
+                              </div>
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 border ${
+                                isBlankSemesterValue(st.semestre)
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-violet-50 text-violet-700 border-violet-200'
+                              }`}>
+                                {stSemName}
+                              </span>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="modal-footer border-t border-slate-100 flex items-center justify-between pt-3 mt-4 bg-slate-50 rounded-b-3xl -mx-5 -mb-5 md:-mx-6 md:-mb-6 p-4">
+                <span className="text-xs text-slate-500 font-medium">
+                  {bulkStudentIds.length} estudiante(s) · {bulkSubjectIds.length} materia(s)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkAssignModalOpen(false)}
+                    className="btn px-4 py-2 border rounded-xl hover:bg-slate-100 text-slate-600 bg-white cursor-pointer text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isBulkSaving}
+                    className="btn px-5 py-2 text-white font-bold rounded-xl cursor-pointer text-xs shadow-sm disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--primary)' }}
+                  >
+                    {isBulkSaving ? 'Asignando...' : 'Asignar y Vincular Parciales'}
                   </button>
                 </div>
               </div>
