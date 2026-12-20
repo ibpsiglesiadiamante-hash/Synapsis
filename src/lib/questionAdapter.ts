@@ -274,12 +274,21 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
     }
 
     case 'checkbox': {
-      if (!Array.isArray(ans)) return true;
       const maxOptions = (q.opciones || []).length;
-      return ans.some(item => {
-        const parsed = Number(item);
-        return isNaN(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed >= maxOptions;
-      });
+      const parsedList = toNumericIndexArray(ans);
+      if (Array.isArray(ans)) {
+        return ans.some(item => {
+          if (item === undefined || item === null || item === '') return false;
+          const parsed = Number(item);
+          return isNaN(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed >= maxOptions;
+        });
+      }
+      if (parsedList.length === 0) {
+        // Objeto vacío {} no representa una selección fuera de rango; cualquier texto basura sí
+        if (typeof ans === 'object' && ans !== null && Object.keys(ans).length === 0) return false;
+        return true;
+      }
+      return parsedList.some(parsed => parsed < 0 || parsed >= maxOptions);
     }
 
     case 'matching': {
@@ -287,6 +296,7 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
       const totalEnunciados = (q.enunciados || []).length;
       const totalOpciones = (q.opciones || []).length;
       for (const [key, val] of Object.entries(ans)) {
+        if (val === undefined || val === null || val === '') continue;
         const eIdx = Number(key);
         const oIdx = Number(val);
         if (isNaN(eIdx) || !Number.isInteger(eIdx) || eIdx < 0 || eIdx >= totalEnunciados) return true;
@@ -300,6 +310,7 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
       const rows = q.tableRows || [];
       const totalOpciones = (q.opciones || []).length;
       for (const [coord, val] of Object.entries(ans)) {
+        if (val === undefined || val === null || val === '') continue;
         const parts = coord.split('-');
         if (parts.length !== 2) return true;
         const rIdx = Number(parts[0]);
@@ -318,6 +329,7 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
       const rows = q.tableRows || [];
       const totalOptions = (q.tableOptions || []).length;
       for (const [key, val] of Object.entries(ans)) {
+        if (val === undefined || val === null || val === '') continue;
         const rIdx = Number(key);
         const oIdx = Number(val);
         if (isNaN(rIdx) || !Number.isInteger(rIdx) || rIdx < 0 || rIdx >= rows.length) return true;

@@ -212,15 +212,40 @@ export default function Resultados({
     : [currentUser.id];
   const userAsignaturas = currentUser.asignaturas || [];
 
+  const normalizeMatch = (str?: string) =>
+    (str || '')
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+  const findMatchingSubject = (materia?: string) => {
+    if (!materia) return undefined;
+    const targetNorm = normalizeMatch(materia);
+    return (subjects || []).find(
+      s => s.id === materia || normalizeMatch(s.nombre) === targetNorm || normalizeMatch(s.codigo) === targetNorm
+    );
+  };
+
+  const canUserGradeExam = (exam?: Exam | null): boolean => {
+    if (!exam) return false;
+    if (currentUser.rol === 'admin') return true;
+    if (exam.docenteId && (exam.docenteId === currentUser.id || allMyUserIds.includes(exam.docenteId))) return true;
+    const subj = findMatchingSubject(exam.materia);
+    if (
+      subj &&
+      (userAsignaturas.includes(subj.id) ||
+        subj.docenteId === currentUser.id ||
+        (subj.docenteId && allMyUserIds.includes(subj.docenteId)))
+    ) {
+      return true;
+    }
+    if (exam.materia && userAsignaturas.includes(exam.materia)) return true;
+    return false;
+  };
+
   const filteredExams = exams
-    .filter(e => {
-      if (currentUser.rol === 'admin') return true;
-      if (e.docenteId && (e.docenteId === currentUser.id || allMyUserIds.includes(e.docenteId))) return true;
-      const subj = (subjects || []).find(s => s.id === e.materia || s.nombre.toLowerCase().trim() === (e.materia || '').toLowerCase().trim());
-      if (subj && (userAsignaturas.includes(subj.id) || subj.docenteId === currentUser.id || (subj.docenteId && allMyUserIds.includes(subj.docenteId)))) return true;
-      if (e.materia && userAsignaturas.includes(e.materia)) return true;
-      return false;
-    })
+    .filter(e => canUserGradeExam(e))
     .filter(e => {
       if (onlyWithSubmissions) {
         const hasSubs = submissions.some(s => s.examenId === e.id);
@@ -228,7 +253,7 @@ export default function Resultados({
       }
       const q = searchQuery.toLowerCase().trim();
       if (!q) return true;
-      const subj = (subjects || []).find(s => s.id === e.materia || s.nombre.toLowerCase().trim() === (e.materia || '').toLowerCase().trim());
+      const subj = findMatchingSubject(e.materia);
       const subjName = subj ? subj.nombre.toLowerCase() : '';
       const matchesExam = e.titulo.toLowerCase().includes(q) || (e.materia || '').toLowerCase().includes(q) || subjName.includes(q);
       if (matchesExam) return true;
@@ -551,6 +576,24 @@ export default function Resultados({
           JSON.stringify([...correctList].sort((a, b) => a - b));
         if (isMatched) {
           autoSum += q.puntos;
+          correctCount++;
+        } else {
+          incorrectCount++;
+        }
+      } else if (q.tipo === 'table_matching') {
+        const userMatchedObj = toSafeRecord(ans);
+        const rows = Array.isArray(q.tableRows) ? q.tableRows : [];
+        let correctCountInTable = 0;
+        rows.forEach((row: any, rIdx: number) => {
+          const userVal = userMatchedObj[rIdx];
+          const correctVal = row?.correctOptionIdx;
+          if (userVal !== undefined && userVal !== '' && Number(userVal) === Number(correctVal)) {
+            correctCountInTable++;
+          }
+        });
+        const fraction = rows.length > 0 ? (correctCountInTable / rows.length) : 0;
+        autoSum += q.puntos * fraction;
+        if (rows.length > 0 && correctCountInTable === rows.length) {
           correctCount++;
         } else {
           incorrectCount++;
@@ -1389,6 +1432,7 @@ export default function Resultados({
                   let readableAnsText = '';
                   let matchingDetails: { enunciado: string; correctTerm: string; studentTerm: string; isItemCorrect: boolean }[] = [];
                   let tableDetails: { filaIdx: number; colIdx: number; colName: string; correctTerm: string; studentTerm: string; isItemCorrect: boolean }[] = [];
+                  let tableMatchingDetails: { label: string; correctTerm: string; studentTerm: string; isItemCorrect: boolean }[] = [];
 
                   if (q.tipo === 'abierta') {
                     readableAnsText =
@@ -1503,6 +1547,31 @@ export default function Resultados({
                     } else {
                       readableAnsText = 'Respuestas por incisos (Texto libre)';
                     }
+                  } else if (q.tipo === 'table_matching') {
+                    const userMatchedObj = toSafeRecord(studentAns);
+                    const rows = Array.isArray(q.tableRows) ? q.tableRows : [];
+                    const opts = Array.isArray(q.tableOptions) ? q.tableOptions : [];
+                    let correctCountInTable = 0;
+
+                    tableMatchingDetails = rows.map((row: any, rIdx: number) => {
+                      const correctIdx = row?.correctOptionIdx;
+                      const studentIdx = userMatchedObj[rIdx];
+                      const correctTerm = opts[correctIdx] || '—';
+                      const studentTerm =
+                        studentIdx !== undefined && studentIdx !== ''
+                          ? (opts[studentIdx] || 'Sin responder')
+                          : 'Sin responder';
+                      const isItemCorrect =
+                        studentIdx !== undefined &&
+                        studentIdx !== '' &&
+                        Number(studentIdx) === Number(correctIdx);
+                      if (isItemCorrect) correctCountInTable++;
+                      const label = Array.isArray(row?.cells) ? row.cells.filter(Boolean).join(' — ') : `Fila ${rIdx + 1}`;
+                      return { label, correctTerm, studentTerm, isItemCorrect };
+                    });
+
+                    isCorrect = rows.length > 0 && correctCountInTable === rows.length;
+                    readableAnsText = `${correctCountInTable} de ${rows.length} correctas`;
                   }
 
                   const isVFIncisos = isQuestionIncisosVF(q);
@@ -1574,6 +1643,19 @@ export default function Resultados({
 
                     const fraction = totalBlanksCount > 0 ? (correctBlanksCount / totalBlanksCount) : 0;
                     earnedPoints = Math.round(q.puntos * fraction);
+                  } else if (q.tipo === 'table_matching') {
+                    const userMatchedObj = toSafeRecord(studentAns);
+                    const rows = Array.isArray(q.tableRows) ? q.tableRows : [];
+                    let correctCountInTable = 0;
+                    rows.forEach((row: any, rIdx: number) => {
+                      const userVal = userMatchedObj[rIdx];
+                      const correctVal = row?.correctOptionIdx;
+                      if (userVal !== undefined && userVal !== '' && Number(userVal) === Number(correctVal)) {
+                        correctCountInTable++;
+                      }
+                    });
+                    const fraction = rows.length > 0 ? (correctCountInTable / rows.length) : 0;
+                    earnedPoints = Math.round(q.puntos * fraction);
                   } else {
                     earnedPoints = isCorrect ? q.puntos : 0;
                   }
@@ -1584,7 +1666,7 @@ export default function Resultados({
                       ? 'bg-emerald-50/55 border-emerald-100 text-slate-800' 
                       : 'bg-rose-50/55 border-rose-100 text-slate-800';
 
-                  const canGrade = currentUser.rol === 'admin' || activeExam.docenteId === currentUser.id;
+                  const canGrade = canUserGradeExam(activeExam);
 
                   return (
                     <div key={q.id} className={`p-4 rounded-xl border ${bannerBg} text-slate-700 text-xs`}>
@@ -1722,6 +1804,46 @@ export default function Resultados({
                         </div>
                       )}
 
+                      {/* If table_matching question, present a detailed row-by-row breakdown */}
+                      {q.tipo === 'table_matching' && tableMatchingDetails.length > 0 && (
+                        <div className="mt-3 space-y-2 p-4 rounded-xl border border-slate-200 bg-slate-50/50 dark:bg-slate-900/20 dark:border-slate-800">
+                          <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wide mb-2.5 block text-left">
+                            Análisis de Emparejamiento en Tabla:
+                          </div>
+                          <div className="space-y-1.5">
+                            {tableMatchingDetails.map((item, itemIdx) => (
+                              <div
+                                key={itemIdx}
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between text-[11px] gap-3 p-2.5 rounded-lg border bg-white shadow-sm font-medium text-left transition ${
+                                  item.isItemCorrect
+                                    ? 'border-emerald-100 dark:border-emerald-900/30'
+                                    : 'border-rose-100 dark:border-rose-950/30'
+                                }`}
+                              >
+                                <div className="flex items-start gap-1.5 flex-1 min-w-0">
+                                  <span className="text-slate-400 font-extrabold shrink-0">{itemIdx + 1}.</span>
+                                  <span className="text-slate-700 dark:text-slate-200 font-semibold whitespace-pre-wrap">{item.label}</span>
+                                </div>
+                                <div className="flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-2 sm:justify-end max-w-full min-w-0">
+                                  <span className={`px-2.5 py-1 rounded text-[10.5px] font-bold max-w-full break-words leading-relaxed text-left ${
+                                    item.isItemCorrect
+                                      ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                      : 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                                  }`}>
+                                    Elegiste: {item.studentTerm}
+                                  </span>
+                                  {!item.isItemCorrect && (
+                                    <span className="text-emerald-800 dark:text-emerald-200 text-[10.5px] font-bold bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 rounded border border-emerald-200 dark:border-emerald-900 max-w-full break-words leading-relaxed text-left">
+                                      Correcta: {item.correctTerm}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* If incisos question, present a breakdown of each literal response */}
                       {q.tipo === 'incisos' && (q.incisos || []).length > 0 && (
                         <div className="mt-3 space-y-2 p-4 rounded-xl border border-slate-200 bg-slate-50/50 dark:bg-slate-900/20 dark:border-slate-800 text-left">
@@ -1787,13 +1909,21 @@ export default function Resultados({
                       )}
 
                       {/* Expected correct options if wrong */}
-                      {!isTextGraded && q.tipo !== 'matching' && q.tipo !== 'table' && isCorrect === false && (
+                      {!isTextGraded && q.tipo !== 'matching' && q.tipo !== 'table' && q.tipo !== 'table_matching' && isCorrect === false && (
                         <div className="mt-2 text-[10px] text-emerald-600 font-bold">
                           ✓ Correcta: {q.correctas.map(idx => q.opciones[idx]).join(' + ')}
                         </div>
                       )}
 
                       {/* Manual grading form for open text answers */}
+                      {isTextGraded && canGrade && activeOrphanStatus.isBlocked && (
+                        <div className="mt-3 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800 flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            Calificación manual bloqueada temporalmente: {activeOrphanStatus.reason || 'esta entrega se encuentra en modo lectura protegida.'}
+                          </span>
+                        </div>
+                      )}
                       {isTextGraded && canGrade && !activeOrphanStatus.isBlocked && (
                         <div className="mt-3 p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row gap-3 items-center">
                           <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 select-none block shrink-0">Calificar puntos:</label>
@@ -1949,7 +2079,7 @@ export default function Resultados({
               >
                 Cerrar
               </button>
-              {(currentUser.rol === 'admin' || activeExam.docenteId === currentUser.id) && (
+              {canUserGradeExam(activeExam) && (
                 <button 
                   type="button"
                   onClick={() => handleSaveGrading(false)}
