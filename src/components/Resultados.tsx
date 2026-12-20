@@ -15,7 +15,7 @@ import {
   EXTRA_ATTEMPTS_KEY, EXTRA_ATTEMPTS_META_KEY, getStudentExamAttemptStatus, StudentExamAttemptStatus, getRecycleBin
 } from '../lib/db';
 import { fetchExamsByIdsFromSupabase } from '../lib/supabase';
-import { normalizeExamQuestions, detectOrphanAnswers, countCompoundQuestions, SubmissionIntegrityResult, isIncisoItemVF, isQuestionIncisosVF } from '../lib/questionAdapter';
+import { normalizeExamQuestions, detectOrphanAnswers, countCompoundQuestions, SubmissionIntegrityResult, isIncisoItemVF, isQuestionIncisosVF, toNumericIndexArray, toSafeRecord } from '../lib/questionAdapter';
 
 interface ResultadosProps {
   currentUser: User;
@@ -434,12 +434,13 @@ export default function Resultados({
     let correctCount = 0;
     let incorrectCount = 0;
 
+    const safeRespuestasMap = toSafeRecord(sub.respuestas);
     normQuestions.forEach(q => {
       totalMax += q.puntos;
-      const ans = sub.respuestas[q.id];
+      const ans = safeRespuestasMap[q.id];
 
       if (isQuestionIncisosVF(q)) {
-        const userAnsObj = typeof ans === 'object' && ans !== null && !Array.isArray(ans) ? ans : {};
+        const userAnsObj = toSafeRecord(ans);
         const incisosList = q.incisos || [];
         let correctVFCount = 0;
         incisosList.forEach((inc, iIdx) => {
@@ -472,9 +473,9 @@ export default function Resultados({
           incorrectCount++;
         }
       } else if (q.tipo === 'matching') {
-        const userMatchedObj = ans || {};
-        const matchesList = q.matchCorrectos || [];
-        const enunciadosList = q.enunciados || [];
+        const userMatchedObj = toSafeRecord(ans);
+        const matchesList = Array.isArray(q.matchCorrectos) ? q.matchCorrectos : [];
+        const enunciadosList = Array.isArray(q.enunciados) ? q.enunciados : [];
         let matchesCorrectSum = 0;
         
         enunciadosList.forEach((_, eIdx) => {
@@ -494,7 +495,7 @@ export default function Resultados({
           incorrectCount++;
         }
       } else if (q.tipo === 'table') {
-        const userAnswersObj = ans || {};
+        const userAnswersObj = toSafeRecord(ans);
         let totalBlanksCount = 0;
         let correctBlanksCount = 0;
 
@@ -502,9 +503,9 @@ export default function Resultados({
         const colBlanksConfig: Record<number, number[]> = {};
         const colBlanksStudentAnswers: Record<number, number[]> = {};
 
-        (q.tableRows || []).forEach((row, rIdx) => {
-          row.cells.forEach((cell, cIdx) => {
-            if (cell.tipo === 'blank') {
+        (Array.isArray(q.tableRows) ? q.tableRows : []).forEach((row, rIdx) => {
+          (Array.isArray(row?.cells) ? row.cells : []).forEach((cell, cIdx) => {
+            if (cell?.tipo === 'blank') {
               totalBlanksCount++;
               const correctVal = cell.correctOptionIdx ?? 0;
               if (!colBlanksConfig[cIdx]) colBlanksConfig[cIdx] = [];
@@ -543,9 +544,11 @@ export default function Resultados({
           incorrectCount++;
         }
       } else if (q.tipo === 'checkbox') {
-        const answersList = ans || [];
-        const correctList = q.correctas || [];
-        const isMatched = JSON.stringify([...answersList].sort()) === JSON.stringify([...correctList].sort());
+        const answersList = toNumericIndexArray(ans);
+        const correctList = toNumericIndexArray(q.correctas);
+        const isMatched =
+          JSON.stringify([...answersList].sort((a, b) => a - b)) ===
+          JSON.stringify([...correctList].sort((a, b) => a - b));
         if (isMatched) {
           autoSum += q.puntos;
           correctCount++;
@@ -1378,35 +1381,45 @@ export default function Resultados({
               <div className="space-y-4">
                 <h5 className="font-bold text-sm text-slate-800 mb-3">Respuestas enviadas:</h5>
                 {activeNormalizedQuestions.map((q, index) => {
-                  const studentAns = activeSub.respuestas[q.id];
+                  const activeRespuestasMap = toSafeRecord(activeSub.respuestas);
+                  const studentAns = activeRespuestasMap[q.id];
+                  const opcionesArr = Array.isArray(q.opciones) ? q.opciones : [];
+                  const correctasArr = toNumericIndexArray(q.correctas);
                   let isCorrect: boolean | null = null;
                   let readableAnsText = '';
                   let matchingDetails: { enunciado: string; correctTerm: string; studentTerm: string; isItemCorrect: boolean }[] = [];
                   let tableDetails: { filaIdx: number; colIdx: number; colName: string; correctTerm: string; studentTerm: string; isItemCorrect: boolean }[] = [];
 
                   if (q.tipo === 'abierta') {
-                    readableAnsText = studentAns || 'Sin respuesta';
+                    readableAnsText =
+                      studentAns === undefined || studentAns === null || studentAns === ''
+                        ? 'Sin respuesta'
+                        : typeof studentAns === 'string'
+                          ? studentAns
+                          : JSON.stringify(studentAns);
                   } else if (q.tipo === 'multiple' || q.tipo === 'tf' || q.tipo === 'dropdown') {
                     const idx = Number(studentAns);
-                    isCorrect = q.correctas.includes(idx);
-                    readableAnsText = (q.tipo === 'tf' ? ['Verdadero', 'Falso'][idx] : q.opciones[idx]) || 'Sin respuesta';
+                    isCorrect = correctasArr.includes(idx);
+                    readableAnsText = (q.tipo === 'tf' ? ['Verdadero', 'Falso'][idx] : opcionesArr[idx]) || 'Sin respuesta';
                   } else if (q.tipo === 'checkbox') {
-                    const selected = studentAns || [];
-                    isCorrect = JSON.stringify([...selected].sort()) === JSON.stringify([...q.correctas].sort());
-                    readableAnsText = selected.map((s: number) => q.opciones[s]).join(', ') || 'Sin respuesta';
+                    const selected = toNumericIndexArray(studentAns);
+                    isCorrect =
+                      JSON.stringify([...selected].sort((a, b) => a - b)) ===
+                      JSON.stringify([...correctasArr].sort((a, b) => a - b));
+                    readableAnsText = selected.map((s: number) => opcionesArr[s]).filter(Boolean).join(', ') || 'Sin respuesta';
                   } else if (q.tipo === 'escala') {
                     readableAnsText = studentAns ? `Puntaje: ${studentAns}` : 'Sin responder';
                   } else if (q.tipo === 'matching') {
-                    const userMatchedObj = studentAns || {};
-                    const matchesList = q.matchCorrectos || [];
-                    const enunciadosList = q.enunciados || [];
+                    const userMatchedObj = toSafeRecord(studentAns);
+                    const matchesList = Array.isArray(q.matchCorrectos) ? q.matchCorrectos : [];
+                    const enunciadosList = Array.isArray(q.enunciados) ? q.enunciados : [];
                     let correctCountMatches = 0;
 
                     matchingDetails = enunciadosList.map((enun, eIdx) => {
                       const correctIdx = matchesList[eIdx];
                       const studentIdx = userMatchedObj[eIdx];
-                      const correctTerm = q.opciones[correctIdx] || '—';
-                      const studentTerm = studentIdx !== undefined && studentIdx !== '' ? q.opciones[studentIdx] : 'Sin responder';
+                      const correctTerm = opcionesArr[correctIdx] || '—';
+                      const studentTerm = studentIdx !== undefined && studentIdx !== '' ? (opcionesArr[studentIdx] || 'Sin responder') : 'Sin responder';
                       const isItemCorrect = studentIdx !== undefined && studentIdx !== '' && Number(studentIdx) === Number(correctIdx);
                       if (isItemCorrect) correctCountMatches++;
                       return { enunciado: enun, correctTerm, studentTerm, isItemCorrect };
@@ -1415,15 +1428,16 @@ export default function Resultados({
                     isCorrect = correctCountMatches === enunciadosList.length;
                     readableAnsText = `${correctCountMatches} de ${enunciadosList.length} correctas`;
                   } else if (q.tipo === 'table') {
-                    const userAnswersObj = studentAns || {};
+                    const userAnswersObj = toSafeRecord(studentAns);
+                    const safeRows = Array.isArray(q.tableRows) ? q.tableRows : [];
                     let totalBlanksCount = 0;
                     let correctBlanksCount = 0;
 
                     // Group all valid options allowed for each column
                     const allowedByCol: Record<number, number[]> = {};
-                    (q.tableRows || []).forEach((row) => {
-                      row.cells.forEach((cell, cIdx) => {
-                        if (cell.tipo === 'blank') {
+                    safeRows.forEach((row) => {
+                      (Array.isArray(row?.cells) ? row.cells : []).forEach((cell, cIdx) => {
+                        if (cell?.tipo === 'blank') {
                           if (!allowedByCol[cIdx]) allowedByCol[cIdx] = [];
                           allowedByCol[cIdx].push(cell.correctOptionIdx ?? 0);
                         }
@@ -1433,15 +1447,15 @@ export default function Resultados({
                     // Track used ones per column to avoid duplicate scoring
                     const consumedByCol: Record<number, number[]> = {};
 
-                    (q.tableRows || []).forEach((row, rIdx) => {
-                      row.cells.forEach((cell, cIdx) => {
-                        if (cell.tipo === 'blank') {
+                    safeRows.forEach((row, rIdx) => {
+                      (Array.isArray(row?.cells) ? row.cells : []).forEach((cell, cIdx) => {
+                        if (cell?.tipo === 'blank') {
                           totalBlanksCount++;
                           const colName = (q.columnas || [])[cIdx] || `Columna ${cIdx + 1}`;
                           const correctIdx = cell.correctOptionIdx ?? 0;
                           const studentIdx = userAnswersObj[`${rIdx}-${cIdx}`];
-                          const correctTerm = q.opciones[correctIdx] || '—';
-                          const studentTerm = studentIdx !== undefined && studentIdx !== '' ? q.opciones[studentIdx] : 'Sin responder';
+                          const correctTerm = opcionesArr[correctIdx] || '—';
+                          const studentTerm = studentIdx !== undefined && studentIdx !== '' ? (opcionesArr[studentIdx] || 'Sin responder') : 'Sin responder';
                           
                           let isItemCorrect = false;
                           if (studentIdx !== undefined && studentIdx !== '') {
@@ -1474,8 +1488,8 @@ export default function Resultados({
                   } else if (q.tipo === 'incisos') {
                     const isVF = isQuestionIncisosVF(q);
                     if (isVF) {
-                      const userAnsObj = typeof studentAns === 'object' && !Array.isArray(studentAns) ? studentAns : {};
-                      const incisosList = q.incisos || [];
+                      const userAnsObj = toSafeRecord(studentAns);
+                      const incisosList = Array.isArray(q.incisos) ? q.incisos : [];
                       let correctVFCount = 0;
                       incisosList.forEach((inc, iIdx) => {
                         const userVal = userAnsObj[iIdx];
@@ -1497,8 +1511,8 @@ export default function Resultados({
                   if (isTextGraded) {
                     earnedPoints = manualScores[q.id] !== undefined ? manualScores[q.id] : 0;
                   } else if (isVFIncisos) {
-                    const userAnsObj = typeof studentAns === 'object' && !Array.isArray(studentAns) ? studentAns : {};
-                    const incisosList = q.incisos || [];
+                    const userAnsObj = toSafeRecord(studentAns);
+                    const incisosList = Array.isArray(q.incisos) ? q.incisos : [];
                     let correctVFCount = 0;
                     incisosList.forEach((inc, iIdx) => {
                       if (userAnsObj[iIdx] === (inc.respuestaVF || 'V')) correctVFCount++;
@@ -1506,9 +1520,9 @@ export default function Resultados({
                     const fraction = incisosList.length > 0 ? (correctVFCount / incisosList.length) : 0;
                     earnedPoints = Math.round(q.puntos * fraction);
                   } else if (q.tipo === 'matching') {
-                    const userMatchedObj = studentAns || {};
-                    const matchesList = q.matchCorrectos || [];
-                    const enunciadosList = q.enunciados || [];
+                    const userMatchedObj = toSafeRecord(studentAns);
+                    const matchesList = Array.isArray(q.matchCorrectos) ? q.matchCorrectos : [];
+                    const enunciadosList = Array.isArray(q.enunciados) ? q.enunciados : [];
                     let matchesCorrectSum = 0;
                     enunciadosList.forEach((_, eIdx) => {
                       const userVal = userMatchedObj[eIdx];
@@ -1520,16 +1534,16 @@ export default function Resultados({
                     const fraction = enunciadosList.length > 0 ? (matchesCorrectSum / enunciadosList.length) : 0;
                     earnedPoints = Math.round(q.puntos * fraction);
                   } else if (q.tipo === 'table') {
-                    const userAnswersObj = studentAns || {};
+                    const userAnswersObj = toSafeRecord(studentAns);
                     let totalBlanksCount = 0;
                     let correctBlanksCount = 0;
 
                     const colBlanksConfig: Record<number, number[]> = {};
                     const colBlanksStudentAnswers: Record<number, number[]> = {};
 
-                    (q.tableRows || []).forEach((row, rIdx) => {
-                      row.cells.forEach((cell, cIdx) => {
-                        if (cell.tipo === 'blank') {
+                    (Array.isArray(q.tableRows) ? q.tableRows : []).forEach((row, rIdx) => {
+                      (Array.isArray(row?.cells) ? row.cells : []).forEach((cell, cIdx) => {
+                        if (cell?.tipo === 'blank') {
                           totalBlanksCount++;
                           const correctVal = cell.correctOptionIdx ?? 0;
                           if (!colBlanksConfig[cIdx]) colBlanksConfig[cIdx] = [];
@@ -1718,7 +1732,7 @@ export default function Resultados({
                             {(q.incisos || []).map((inc, iIdx) => {
                               const letter = String.fromCharCode(97 + iIdx);
                               const isVF = isIncisoItemVF(q, inc);
-                              const userAnsObj = typeof studentAns === 'object' && !Array.isArray(studentAns) ? studentAns : {};
+                              const userAnsObj = toSafeRecord(studentAns);
                               const sVal = userAnsObj[iIdx];
                               const expectedVF = inc.respuestaVF || 'V';
                               const isItemCorrect = isVF && sVal === expectedVF;
@@ -1852,7 +1866,10 @@ export default function Resultados({
                         <div key={orphanId} className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
                           <span className="font-mono text-slate-500 font-semibold">{orphanId}</span>
                           <span className="font-bold text-slate-800 dark:text-slate-200">
-                            Respuesta registrada: {typeof activeSub.respuestas[orphanId] === 'object' ? JSON.stringify(activeSub.respuestas[orphanId]) : String(activeSub.respuestas[orphanId])}
+                            Respuesta registrada: {(() => {
+                              const rawOrphan = toSafeRecord(activeSub.respuestas)[orphanId];
+                              return typeof rawOrphan === 'object' && rawOrphan !== null ? JSON.stringify(rawOrphan) : String(rawOrphan ?? '');
+                            })()}
                           </span>
                         </div>
                       ))}

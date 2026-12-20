@@ -167,6 +167,76 @@ export function normalizeExamQuestions(exam?: Exam | null): Question[] {
   return exam.preguntas.map((q, idx) => normalizeQuestion(q, idx));
 }
 
+/**
+ * Convierte de forma segura cualquier valor de respuesta de tipo 'checkbox' (o 'correctas')
+ * a un arreglo numérico de índices, evitando errores "is not iterable" cuando una entrega
+ * histórica o sincronizada contiene un número, cadena, booleano u objeto en lugar de un arreglo.
+ */
+export function toNumericIndexArray(value: unknown): number[] {
+  if (value === undefined || value === null || value === '' || typeof value === 'boolean') {
+    return [];
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .filter(v => v !== undefined && v !== null && v !== '' && typeof v !== 'boolean')
+      .map(v => Number(v))
+      .filter(n => !isNaN(n) && Number.isInteger(n));
+  }
+
+  if (typeof value === 'number') {
+    return !isNaN(value) && Number.isInteger(value) ? [value] : [];
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        return toNumericIndexArray(JSON.parse(trimmed));
+      } catch {
+        // continuar con el parseo por comas
+      }
+    }
+    return trimmed
+      .split(',')
+      .map(part => part.trim())
+      .filter(Boolean)
+      .map(part => Number(part))
+      .filter(n => !isNaN(n) && Number.isInteger(n));
+  }
+
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return [];
+    const allBooleans = entries.every(([, v]) => typeof v === 'boolean');
+    if (allBooleans) {
+      return entries
+        .filter(([, v]) => v === true)
+        .map(([k]) => Number(k))
+        .filter(n => !isNaN(n) && Number.isInteger(n));
+    }
+    return entries
+      .map(([, v]) => v)
+      .filter(v => v !== undefined && v !== null && v !== '' && typeof v !== 'boolean')
+      .map(v => Number(v))
+      .filter(n => !isNaN(n) && Number.isInteger(n));
+  }
+
+  return [];
+}
+
+/**
+ * Devuelve un objeto plano seguro (Record) si el valor es un objeto no nulo y no arreglo;
+ * de lo contrario devuelve un objeto vacío.
+ */
+export function toSafeRecord(value: unknown): Record<string, any> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, any>;
+  }
+  return {};
+}
+
 export interface SubmissionIntegrityResult {
   hasOrphans: boolean;
   orphanKeys: string[];
@@ -213,7 +283,7 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
     }
 
     case 'matching': {
-      if (typeof ans !== 'object' || Array.isArray(ans)) return true;
+      if (!ans || typeof ans !== 'object' || Array.isArray(ans)) return true;
       const totalEnunciados = (q.enunciados || []).length;
       const totalOpciones = (q.opciones || []).length;
       for (const [key, val] of Object.entries(ans)) {
@@ -226,7 +296,7 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
     }
 
     case 'table': {
-      if (typeof ans !== 'object' || Array.isArray(ans)) return true;
+      if (!ans || typeof ans !== 'object' || Array.isArray(ans)) return true;
       const rows = q.tableRows || [];
       const totalOpciones = (q.opciones || []).length;
       for (const [coord, val] of Object.entries(ans)) {
@@ -244,7 +314,7 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
     }
 
     case 'table_matching': {
-      if (typeof ans !== 'object' || Array.isArray(ans)) return true;
+      if (!ans || typeof ans !== 'object' || Array.isArray(ans)) return true;
       const rows = q.tableRows || [];
       const totalOptions = (q.tableOptions || []).length;
       for (const [key, val] of Object.entries(ans)) {

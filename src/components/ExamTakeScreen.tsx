@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { Exam, Question, Submission, Institution, Parcial, Subject, Semester, User } from '../types';
 import { uid, now, getStudentExamAttemptStatus } from '../lib/db';
-import { normalizeExamQuestions, isIncisoItemVF, isQuestionIncisosVF } from '../lib/questionAdapter';
+import { normalizeExamQuestions, isIncisoItemVF, isQuestionIncisosVF, toNumericIndexArray } from '../lib/questionAdapter';
 import AutoExpandingTextarea from './AutoExpandingTextarea';
 
 interface ExamTakeScreenProps {
@@ -235,7 +235,7 @@ export default function ExamTakeScreen({
   };
 
   const handleToggleCheckbox = (qid: string, valIdx: number) => {
-    const list: number[] = answers[qid] || [];
+    const list: number[] = toNumericIndexArray(answers[qid]);
     let nextList: number[] = [];
     if (list.includes(valIdx)) {
       nextList = list.filter(item => item !== valIdx);
@@ -398,9 +398,11 @@ export default function ExamTakeScreen({
           incorrectCount++;
         }
       } else if (q.tipo === 'checkbox') {
-        const selectedList = ans || [];
-        const correctList = q.correctas || [];
-        const isMatched = JSON.stringify([...selectedList].sort()) === JSON.stringify([...correctList].sort());
+        const selectedList = toNumericIndexArray(ans);
+        const correctList = toNumericIndexArray(q.correctas);
+        const isMatched =
+          JSON.stringify([...selectedList].sort((a, b) => a - b)) ===
+          JSON.stringify([...correctList].sort((a, b) => a - b));
         if (isMatched) {
           autoEarnedSum += q.puntos;
           correctCount++;
@@ -839,12 +841,12 @@ export default function ExamTakeScreen({
                           {qItem.maxRespuestas !== undefined 
                             ? `Selecciona hasta ${qItem.maxRespuestas} respuesta${qItem.maxRespuestas > 1 ? 's' : ''}` 
                             : 'Selecciona hasta 3 respuestas'}
-                          {` (${(answers[qItem.id] || []).length} seleccionada${(answers[qItem.id] || []).length === 1 ? '' : 's'})`}
+                          {` (${toNumericIndexArray(answers[qItem.id]).length} seleccionada${toNumericIndexArray(answers[qItem.id]).length === 1 ? '' : 's'})`}
                         </span>
                       </div>
 
                       {qItem.opciones.map((opt, oIdx) => {
-                        const answersList: number[] = answers[qItem.id] || [];
+                        const answersList: number[] = toNumericIndexArray(answers[qItem.id]);
                         const isChecked = answersList.includes(oIdx);
                         return (
                           <div 
