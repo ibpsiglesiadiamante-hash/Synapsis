@@ -6,7 +6,7 @@
 import React, { useState, useMemo } from 'react';
 import { Milestone, Plus, Trash2, Edit2, Calendar, Target, Award, ChevronLeft, ChevronRight, Search, FileSpreadsheet, ShieldCheck } from 'lucide-react';
 import { Parcial, Semester, Subject, User, Exam, Submission } from '../types';
-import { uid, now, fmtDate, normalizeParcialPeriod, PASSING_SCORE_PERCENT } from '../lib/db';
+import { uid, now, fmtDate, normalizeParcialPeriod, PASSING_SCORE_PERCENT, resolveParcialSubject } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 import { saveDocToSupabase, deleteDocFromSupabase } from '../lib/supabase';
 import { createDefaultExamObject } from '../lib/examPresets';
@@ -91,8 +91,8 @@ export default function Parciales({
 
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
-    const sub = subjects.find(s => s.id === p.asignatura);
-    const subName = sub ? sub.nombre : '';
+    const resolvedSub = resolveParcialSubject(p, subjects, exams);
+    const subName = resolvedSub.label || '';
     const sem = semesters.find(s => s.id === p.semestre);
     const semName = sem ? sem.nombre : '';
     return (
@@ -124,10 +124,11 @@ export default function Parciales({
   };
 
   const handleOpenEditModal = (p: Parcial) => {
+    const resolved = resolveParcialSubject(p, subjects, exams);
     setEditingId(p.id);
     setNombre(p.nombre);
     setSemestre(p.semestre || '');
-    setAsignatura(p.asignatura || '');
+    setAsignatura(resolved.subject?.id || p.asignatura || '');
     setFechaInicio(p.fechaInicio || '');
     setFechaFin(p.fechaFin || '');
     setPorcentaje(p.porcentaje || 30);
@@ -161,8 +162,14 @@ export default function Parciales({
           actualizado: now(),
         };
         nextParciales[idx] = updatedP;
-        saveDocToSupabase('parciales', updatedP).catch(() => {});
         onUpdateParciales(nextParciales);
+        saveDocToSupabase('parciales', updatedP)
+          .then(res => {
+            if (!res.success) {
+              toast(`Se guardó localmente, pero falló la nube: ${res.error || 'reintenta pronto'}`, 'warning');
+            }
+          })
+          .catch(() => {});
         toast('Módulo parcial actualizado correctamente', 'success');
       }
     } else {
@@ -177,8 +184,14 @@ export default function Parciales({
         porcentaje: Number(porcentaje) || 30,
         creado: now(),
       };
-      saveDocToSupabase('parciales', newParcial).catch(() => {});
       onUpdateParciales([...nextParciales, newParcial]);
+      saveDocToSupabase('parciales', newParcial)
+        .then(res => {
+          if (!res.success) {
+            toast(`Se creó localmente, pero falló la nube: ${res.error || 'reintenta pronto'}`, 'warning');
+          }
+        })
+        .catch(() => {});
       toast('Nuevo parcial creado exitosamente', 'success');
     }
 
@@ -397,7 +410,7 @@ export default function Parciales({
               <tbody className="divide-y divide-slate-100 font-medium">
                 {currentParciales.map(p => {
                   const sem = semesters.find(s => s.id === p.semestre);
-                  const sub = subjects.find(s => s.id === p.asignatura);
+                  const resolvedSub = resolveParcialSubject(p, subjects, exams);
                   const linkedExams = (exams || []).filter(e => e.parcialId === p.id);
                   const linkedExamIds = new Set(linkedExams.map(e => e.id));
                   const linkedSubs = (submissions || []).filter(s => linkedExamIds.has(s.examenId));
@@ -408,7 +421,16 @@ export default function Parciales({
                         {p.nombre}
                       </td>
                       <td className="py-4 px-4 text-xs font-bold text-indigo-700">
-                        {sub ? sub.nombre : '—'}
+                        <div className="flex flex-col gap-0.5">
+                          <span className={resolvedSub.isOrphan ? 'text-amber-700' : 'text-indigo-700'}>
+                            {resolvedSub.label}
+                          </span>
+                          {resolvedSub.isOrphan && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 text-amber-700 border border-amber-200 w-fit">
+                              {resolvedSub.resolvedFromExam ? 'Vínculo por reparar' : 'Materia eliminada'}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-4 px-4 text-slate-500 text-xs">
                         {sem ? sem.nombre : '—'}

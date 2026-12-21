@@ -302,7 +302,7 @@ export async function fetchFullStateFromSupabase(): Promise<Partial<AppState> | 
       { data: gradeRecords },
       { data: assignments },
       { data: assignmentSubmissions },
-      { data: remoteDeletedRows },
+      { data: remoteDeletedRows, error: errDeleted },
     ] = await Promise.all([
       fetchAllRowsFromTable<User>('users'),
       fetchAllRowsFromTable<Subject>('subjects'),
@@ -317,11 +317,35 @@ export async function fetchFullStateFromSupabase(): Promise<Partial<AppState> | 
       fetchAllRowsFromTable<{ id: string }>('deleted_records'),
     ]);
 
+    const remoteDeletedIdSet = new Set<string>();
     (remoteDeletedRows || []).forEach(r => {
       if (r && r.id && !PROTECTED_IDS.has(r.id)) {
-        deletedIds.add(r.id);
-        markAsDeleted(r.id);
+        remoteDeletedIdSet.add(r.id);
       }
+    });
+
+    // Saneamiento único de IDs bloqueados silenciosamente en navegadores por la antigua deduplicación local
+    try {
+      const RECONCILE_KEY = 'ep_deleted_ids_reconciled_v2';
+      if (!errDeleted && Array.isArray(remoteDeletedRows) && typeof localStorage !== 'undefined' && !localStorage.getItem(RECONCILE_KEY)) {
+        const rawRecycle = localStorage.getItem('ep_recycle_bin');
+        const recycleItems: any[] = rawRecycle ? JSON.parse(rawRecycle) : [];
+        const recycleIds = new Set(recycleItems.map(item => item?.originalId || item?.id).filter(Boolean));
+        const keptIds = new Set<string>();
+        remoteDeletedIdSet.forEach(id => keptIds.add(id));
+        recycleIds.forEach(id => {
+          if (typeof id === 'string' && !PROTECTED_IDS.has(id)) keptIds.add(id);
+        });
+        localStorage.setItem('ep_deleted_ids', JSON.stringify(Array.from(keptIds)));
+        localStorage.setItem(RECONCILE_KEY, 'true');
+        deletedIds.clear();
+        keptIds.forEach(id => deletedIds.add(id));
+      }
+    } catch {}
+
+    remoteDeletedIdSet.forEach(id => {
+      deletedIds.add(id);
+      markAsDeleted(id);
     });
 
     if (errUsers) console.warn('Supabase fetch users warning:', errUsers.message);

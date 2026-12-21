@@ -1048,6 +1048,7 @@ export function normalizeSubjectCanonicalKey(name?: string, codigo?: string): st
   // Corregir errores ortográficos / variantes comunes
   key = key.replace(/\bhitoric(o|a)s?\b/g, 'historico');
   key = key.replace(/\bhistoric(o|a)s?\b/g, 'historico');
+  key = key.replace(/\bintrocuccion\b/g, 'introduccion');
 
   // Numerales romanos o cardinales
   key = key.replace(/\b(i|primer|primera|1)\b/g, '1');
@@ -1090,11 +1091,15 @@ export function normalizeSemesterCanonicalKey(name?: string): string {
  * Deduplica semestres redundantes (ej. 18 semestres en lugar de 9),
  * unificándolos a los 9 periodos canónicos oficiales y reasignando referencias.
  */
-export function deduplicateSemesters(state: AppState): {
+export function deduplicateSemesters(
+  state: AppState,
+  options?: { persistLocalDeletions?: boolean }
+): {
   state: AppState;
   duplicateIds: string[];
   report: string[];
 } {
+  const persistLocalDeletions = options?.persistLocalDeletions ?? false;
   const deletedIds = getDeletedIds();
   const semesters = (state.semesters || []).filter(s => s && s.id && !deletedIds.has(s.id));
   const duplicateIds: string[] = [];
@@ -1140,7 +1145,9 @@ export function deduplicateSemesters(state: AppState): {
       if (dup.nombre && canonical.nombre) {
         nameRemapping.set(dup.nombre.toLowerCase().trim(), canonical.nombre);
       }
-      markAsDeleted(dup.id);
+      if (persistLocalDeletions) {
+        markAsDeleted(dup.id);
+      }
       report.push(`Semestre duplicado unificado: "${dup.nombre}" (${dup.id}) -> "${canonical.nombre}" (${canonical.id})`);
     }
   });
@@ -1193,23 +1200,60 @@ export function deduplicateSemesters(state: AppState): {
  */
 export function normalizeParcialPeriod(name?: string): string {
   const norm = normalizeString(name);
-  if (/\b(1|i|primer|primero|corte\s*1)\b/i.test(norm) || norm.endsWith(' 1') || norm.endsWith(' i')) return 'parcial_1';
-  if (/\b(2|ii|segundo|corte\s*2)\b/i.test(norm) || norm.endsWith(' 2') || norm.endsWith(' ii')) return 'parcial_2';
-  if (/\b(3|iii|tercer|tercero|corte\s*3)\b/i.test(norm) || norm.endsWith(' 3') || norm.endsWith(' iii')) return 'parcial_3';
-  if (/\b(4|iv|cuarto|corte\s*4)\b/i.test(norm) || norm.endsWith(' 4') || norm.endsWith(' iv')) return 'parcial_4';
+  if (!norm) return '';
   if (norm.includes('final')) return 'parcial_final';
+  if (/\b(iv|cuarto|cuarta|corte\s*4|parcial\s*4|evaluacion\s*4)\b/i.test(norm) || /\b4$/.test(norm)) return 'parcial_4';
+  if (/\b(iii|tercer|tercero|tercera|corte\s*3|parcial\s*3|evaluacion\s*3)\b/i.test(norm) || /\b3$/.test(norm)) return 'parcial_3';
+  if (/\b(ii|segundo|segunda|corte\s*2|parcial\s*2|evaluacion\s*2)\b/i.test(norm) || /\b2$/.test(norm)) return 'parcial_2';
+  if (/\b(primer|primero|primera|corte\s*1|parcial\s*1|evaluacion\s*1)\b/i.test(norm) || /\b(1|i)$/.test(norm) || /\b(evaluacion|parcial|corte)\s+i\b/i.test(norm)) return 'parcial_1';
   return norm;
+}
+
+export function resolveParcialSubject(
+  parcial: Parcial,
+  subjects: Subject[] = [],
+  exams: Exam[] = []
+): { subject: Subject | null; label: string; isOrphan: boolean; resolvedFromExam: boolean } {
+  const exact = subjects.find(s => s.id === parcial.asignatura);
+  if (exact) {
+    return { subject: exact, label: exact.nombre, isOrphan: false, resolvedFromExam: false };
+  }
+
+  const linkedExams = exams.filter(e => e.parcialId === parcial.id);
+  for (const ex of linkedExams) {
+    const rawMat = (ex.materia || '').trim();
+    if (!rawMat) continue;
+    const byId = subjects.find(s => s.id === rawMat);
+    if (byId) {
+      return { subject: byId, label: byId.nombre, isOrphan: true, resolvedFromExam: true };
+    }
+    const targetKey = normalizeSubjectCanonicalKey(rawMat);
+    if (targetKey) {
+      const candidates = subjects.filter(s => normalizeSubjectCanonicalKey(s.nombre, s.codigo) === targetKey);
+      if (candidates.length > 0) {
+        const best = candidates.find(c => normalizeSemesterCanonicalKey(c.semestre) === normalizeSemesterCanonicalKey(ex.semestre)) || candidates[0];
+        return { subject: best, label: best.nombre, isOrphan: true, resolvedFromExam: true };
+      }
+    }
+    return { subject: null, label: rawMat, isOrphan: true, resolvedFromExam: true };
+  }
+
+  return { subject: null, label: 'Sin materia vinculada', isOrphan: true, resolvedFromExam: false };
 }
 
 /**
  * Detecta y unifica materias o asignaturas duplicadas (por nombre canónico, abreviaturas o código)
  * conservando la versión canónica más completa y reasignando referencias de exámenes, usuarios y parciales.
  */
-export function deduplicateSubjects(state: AppState): {
+export function deduplicateSubjects(
+  state: AppState,
+  options?: { persistLocalDeletions?: boolean }
+): {
   state: AppState;
   duplicateIds: string[];
   report: string[];
 } {
+  const persistLocalDeletions = options?.persistLocalDeletions ?? false;
   const deletedIds = getDeletedIds();
   const subjects = (state.subjects || []).filter(s => s && s.id && !deletedIds.has(s.id));
   const duplicateIds: string[] = [];
@@ -1239,15 +1283,26 @@ export function deduplicateSubjects(state: AppState): {
       return;
     }
 
-    // Clasificar candidatos para elegir la versión canónica
+    // Clasificar candidatos priorizando entregas reales, notas oficiales y exámenes vinculados
     const ranked = [...group].map(sub => {
-      const examsCount = (state.exams || []).filter(e => e.materia === sub.id || (e as any).materiaId === sub.id).length;
+      const linkedParcialIds = new Set((state.parciales || []).filter(p => p.asignatura === sub.id).map(p => p.id));
+      const linkedExams = (state.exams || []).filter(
+        e => e.materia === sub.id || (e as any).materiaId === sub.id || (e.parcialId && linkedParcialIds.has(e.parcialId))
+      );
+      const linkedExamIds = new Set(linkedExams.map(e => e.id));
+      const subsCount = (state.submissions || []).filter(s => linkedExamIds.has(s.examenId)).length;
+      const examsCount = linkedExams.length;
       const usersCount = (state.users || []).filter(u => Array.isArray(u.asignaturas) && u.asignaturas.includes(sub.id)).length;
-      const parcialesCount = (state.parciales || []).filter(p => p.asignatura === sub.id).length;
+      const parcialesCount = linkedParcialIds.size;
       const gradeRecordsCount = (state.gradeRecords || []).filter(g => g.asignaturaId === sub.id).length;
       const hasCode = Boolean(sub.codigo && sub.codigo.trim());
-      const titleBonus = (sub.nombre || '').includes('Testamento') ? 5 : 0;
-      const score = (gradeRecordsCount * 20) + (examsCount * 10) + (usersCount * 5) + (parcialesCount * 2) + (hasCode ? 1 : 0) + titleBonus;
+      const score =
+        (subsCount * 1000) +
+        (gradeRecordsCount * 500) +
+        (examsCount * 50) +
+        (usersCount * 10) +
+        (parcialesCount * 2) +
+        (hasCode ? 1 : 0);
       return { sub, score };
     });
 
@@ -1260,7 +1315,9 @@ export function deduplicateSubjects(state: AppState): {
       const dup = ranked[i].sub;
       duplicateIds.push(dup.id);
       remapping.set(dup.id, canonical.id);
-      markAsDeleted(dup.id);
+      if (persistLocalDeletions) {
+        markAsDeleted(dup.id);
+      }
       report.push(`Asignatura duplicada unificada: "${dup.nombre}" (${dup.id}) -> "${canonical.nombre}" (${canonical.id})`);
     }
   });
@@ -1331,11 +1388,15 @@ export function deduplicateSubjects(state: AppState): {
  * protegiendo prioritariamente aquellos que ya tienen exámenes y entregas presentadas por estudiantes.
  * Los exámenes vinculados a los parciales duplicados se reasocian automáticamente al parcial canónico.
  */
-export function deduplicateParciales(state: AppState): {
+export function deduplicateParciales(
+  state: AppState,
+  options?: { persistLocalDeletions?: boolean }
+): {
   state: AppState;
   duplicateIds: string[];
   report: string[];
 } {
+  const persistLocalDeletions = options?.persistLocalDeletions ?? false;
   const deletedIds = getDeletedIds();
   const parciales = (state.parciales || []).filter(p => p && p.id && !deletedIds.has(p.id));
   const duplicateIds: string[] = [];
@@ -1383,12 +1444,22 @@ export function deduplicateParciales(state: AppState): {
     const canonical = ranked[0].p;
     survivors.push(canonical);
 
-    // Los parciales restantes son duplicados (especialmente aquellos con 0 entregas)
+    // Los parciales restantes son duplicados — PROTEGER siempre los que tengan entregas o actas reales
     for (let i = 1; i < ranked.length; i++) {
       const dup = ranked[i];
+      if (dup.studentSubsCount > 0 || dup.gradeRecordsCount > 0) {
+        // Nunca eliminar un parcial que tenga entregas reales o notas oficiales registradas
+        survivors.push(dup.p);
+        report.push(
+          `Parcial conservado por seguridad: "${dup.p.nombre}" (ID: ${dup.p.id}) tiene ${dup.studentSubsCount} entregas / ${dup.gradeRecordsCount} actas.`
+        );
+        continue;
+      }
       duplicateIds.push(dup.p.id);
       remapping.set(dup.p.id, canonical.id);
-      markAsDeleted(dup.p.id);
+      if (persistLocalDeletions) {
+        markAsDeleted(dup.p.id);
+      }
       report.push(
         `Parcial duplicado eliminado: "${dup.p.nombre}" (ID: ${dup.p.id}, ${dup.studentSubsCount} entregas de alumnos) -> Unificado en "${canonical.nombre}" (ID: ${canonical.id}, ${ranked[0].studentSubsCount} entregas)`
       );
@@ -1822,12 +1893,12 @@ export function mergeStates(local: AppState, remote: AppState): AppState {
     merged.users = sanitizeUserAsignaturas(merged.users, merged.subjects);
   }
 
-  const { state: dedupedSemestersDb } = deduplicateSemesters(merged);
-  const { state: dedupedSubjectsDb } = deduplicateSubjects(dedupedSemestersDb);
-  const { state: finalCleanMerged } = deduplicateParciales(dedupedSubjectsDb);
-  finalCleanMerged.recycleBin = recycleBin;
+  // IMPORTANTE: No ejecutar deduplicación automática destructiva en mergeStates
+  // para evitar ocultar parciales/materias recién creados o desincronizados en localStorage.
+  // La depuración se realiza de forma explícita y propagando primero las referencias en la nube.
+  merged.recycleBin = recycleBin;
 
-  return finalCleanMerged;
+  return merged;
 }
 
 export function cleanExamTitle(rawTitle?: string): string {

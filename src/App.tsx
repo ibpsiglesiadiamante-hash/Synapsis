@@ -1076,7 +1076,25 @@ export default function App() {
   const updateInstitutions = (next: Institution[]) => updateStateField('institutions', next, 'institutions');
   const updateSubjects = (next: Subject[]) => updateStateField('subjects', next, 'subjects');
   const updateSemesters = (next: Semester[]) => updateStateField('semesters', next, 'semesters');
-  const updateParciales = (next: Parcial[]) => updateStateField('parciales', next, 'parciales');
+  const updateParciales = (next: Parcial[]) => {
+    const prevParciales = currentDbRef.current.parciales || [];
+    const prevMap = new Map(prevParciales.map(p => [p.id, p]));
+    const updated = updateStateField('parciales', next, 'parciales');
+    (next || []).forEach(p => {
+      if (!p || !p.id) return;
+      const prev = prevMap.get(p.id);
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(p)) {
+        saveDocToSupabase('parciales', p)
+          .then(res => {
+            if (!res.success) {
+              console.warn(`No se pudo sincronizar parcial "${p.nombre}" en Supabase:`, res.error);
+            }
+          })
+          .catch(() => {});
+      }
+    });
+    return updated;
+  };
   const updateExams = (next: Exam[]) => {
     const prevExams = currentDbRef.current.exams || [];
     const updated = updateStateField('exams', next, 'exams');
@@ -1304,49 +1322,119 @@ export default function App() {
     setActiveTakeExamId(examId);
   };
 
-  const handleDeduplicateSemesters = () => {
-    const { state: updatedDb, duplicateIds, report } = deduplicateSemesters(currentDbRef.current);
+  const handleDeduplicateSemesters = async () => {
+    const prev = currentDbRef.current;
+    const { state: updatedDb, duplicateIds } = deduplicateSemesters(prev, { persistLocalDeletions: false });
     if (duplicateIds.length === 0) {
       showToast('No se detectaron semestres duplicados. Hay exactamente 9 semestres.', 'info');
       return;
     }
+    const prevSubMap = new Map((prev.subjects || []).map(s => [s.id, s]));
+    const prevUserMap = new Map((prev.users || []).map(u => [u.id, u]));
+    const prevParcMap = new Map((prev.parciales || []).map(p => [p.id, p]));
+
+    for (const s of updatedDb.subjects || []) {
+      const o = prevSubMap.get(s.id);
+      if (o && o.semestre !== s.semestre) await saveDocToSupabase('subjects', s).catch(() => {});
+    }
+    for (const u of updatedDb.users || []) {
+      const o = prevUserMap.get(u.id);
+      if (o && o.semestre !== u.semestre) await saveDocToSupabase('users', u).catch(() => {});
+    }
+    for (const p of updatedDb.parciales || []) {
+      const o = prevParcMap.get(p.id);
+      if (o && o.semestre !== p.semestre) await saveDocToSupabase('parciales', p).catch(() => {});
+    }
+
     currentDbRef.current = updatedDb;
     saveState(updatedDb);
     setDb(updatedDb);
-    duplicateIds.forEach(id => {
-      registerDeletedIdInSupabase(id, 'semesters').catch(() => {});
-    });
+    for (const id of duplicateIds) {
+      markAsDeleted(id);
+      await deleteDocFromSupabase('semesters', id).catch(() => {});
+      await registerDeletedIdInSupabase(id, 'semesters').catch(() => {});
+    }
     showToast(`Se depuraron y unificaron ${duplicateIds.length} semestres duplicados con éxito (9 semestres oficiales).`, 'success');
   };
 
-  const handleDeduplicateSubjects = () => {
-    const { state: updatedDb, duplicateIds, report } = deduplicateSubjects(currentDbRef.current);
+  const handleDeduplicateSubjects = async () => {
+    const prev = currentDbRef.current;
+    const { state: updatedDb, duplicateIds } = deduplicateSubjects(prev, { persistLocalDeletions: false });
     if (duplicateIds.length === 0) {
       showToast('No se detectaron materias duplicadas en el catálogo.', 'info');
       return;
     }
+    const prevParcMap = new Map((prev.parciales || []).map(p => [p.id, p]));
+    const prevExamMap = new Map((prev.exams || []).map(e => [e.id, e]));
+    const prevUserMap = new Map((prev.users || []).map(u => [u.id, u]));
+    const prevGradeMap = new Map((prev.gradeRecords || []).map(g => [g.id, g]));
+    const prevAssignMap = new Map((prev.assignments || []).map(a => [a.id, a]));
+
+    for (const p of updatedDb.parciales || []) {
+      const o = prevParcMap.get(p.id);
+      if (o && o.asignatura !== p.asignatura) await saveDocToSupabase('parciales', p).catch(() => {});
+    }
+    for (const e of updatedDb.exams || []) {
+      const o = prevExamMap.get(e.id);
+      if (o && (o.materia !== e.materia || (o as any).materiaId !== (e as any).materiaId)) await saveDocToSupabase('exams', e).catch(() => {});
+    }
+    for (const u of updatedDb.users || []) {
+      const o = prevUserMap.get(u.id);
+      if (o && JSON.stringify(o.asignaturas || []) !== JSON.stringify(u.asignaturas || [])) await saveDocToSupabase('users', u).catch(() => {});
+    }
+    for (const g of updatedDb.gradeRecords || []) {
+      const o = prevGradeMap.get(g.id);
+      if (o && o.asignaturaId !== g.asignaturaId) await saveDocToSupabase('gradeRecords', g).catch(() => {});
+    }
+    for (const a of updatedDb.assignments || []) {
+      const o = prevAssignMap.get(a.id);
+      if (o && o.asignatura !== a.asignatura) await saveDocToSupabase('assignments', a).catch(() => {});
+    }
+
     currentDbRef.current = updatedDb;
     saveState(updatedDb);
     setDb(updatedDb);
-    duplicateIds.forEach(id => {
-      registerDeletedIdInSupabase(id, 'subjects').catch(() => {});
-    });
+    for (const id of duplicateIds) {
+      markAsDeleted(id);
+      await deleteDocFromSupabase('subjects', id).catch(() => {});
+      await registerDeletedIdInSupabase(id, 'subjects').catch(() => {});
+    }
     showToast(`Se depuraron y unificaron ${duplicateIds.length} materias duplicadas con éxito.`, 'success');
   };
 
-  const handleDeduplicateParciales = () => {
-    const { state: updatedDb, duplicateIds, report } = deduplicateParciales(currentDbRef.current);
+  const handleDeduplicateParciales = async () => {
+    const prev = currentDbRef.current;
+    const { state: updatedDb, duplicateIds } = deduplicateParciales(prev, { persistLocalDeletions: false });
     if (duplicateIds.length === 0) {
-      showToast('No se detectaron parciales duplicados en el catálogo.', 'info');
+      showToast('No se detectaron parciales duplicados vacíos en el catálogo.', 'info');
       return;
     }
+    const prevExamMap = new Map((prev.exams || []).map(e => [e.id, e]));
+    const prevGradeMap = new Map((prev.gradeRecords || []).map(g => [g.id, g]));
+    const prevAssignMap = new Map((prev.assignments || []).map(a => [a.id, a]));
+
+    for (const e of updatedDb.exams || []) {
+      const o = prevExamMap.get(e.id);
+      if (o && o.parcialId !== e.parcialId) await saveDocToSupabase('exams', e).catch(() => {});
+    }
+    for (const g of updatedDb.gradeRecords || []) {
+      const o = prevGradeMap.get(g.id);
+      if (o && g.parcialId !== o.parcialId) await saveDocToSupabase('gradeRecords', g).catch(() => {});
+    }
+    for (const a of updatedDb.assignments || []) {
+      const o = prevAssignMap.get(a.id);
+      if (o && a.parcialId !== o.parcialId) await saveDocToSupabase('assignments', a).catch(() => {});
+    }
+
     currentDbRef.current = updatedDb;
     saveState(updatedDb);
     setDb(updatedDb);
-    duplicateIds.forEach(id => {
-      registerDeletedIdInSupabase(id, 'parciales').catch(() => {});
-    });
-    showToast(`Se depuraron ${duplicateIds.length} parciales duplicados (se conservaron intactos los parciales con evaluaciones de estudiantes).`, 'success');
+    for (const id of duplicateIds) {
+      markAsDeleted(id);
+      await deleteDocFromSupabase('parciales', id).catch(() => {});
+      await registerDeletedIdInSupabase(id, 'parciales').catch(() => {});
+    }
+    showToast(`Se depuraron ${duplicateIds.length} parciales duplicados vacíos (se conservaron intactos todos los parciales con evaluaciones de estudiantes).`, 'success');
   };
 
   const handleSendToRecycle = (
