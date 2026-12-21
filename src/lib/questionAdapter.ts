@@ -269,11 +269,13 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
     case 'opcion_multiple': {
       const parsed = Number(ans);
       if (isNaN(parsed) || !Number.isInteger(parsed)) return true;
-      const maxOptions = (q.opciones || []).length;
+      const rawMax = (q.opciones || []).length;
+      const maxOptions = q.tipo === 'tf' && rawMax === 0 ? 2 : rawMax;
       return parsed < 0 || parsed >= maxOptions;
     }
 
     case 'checkbox': {
+      if (typeof ans === 'boolean') return false;
       const maxOptions = (q.opciones || []).length;
       const parsedList = toNumericIndexArray(ans);
       if (Array.isArray(ans)) {
@@ -284,8 +286,12 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
         });
       }
       if (parsedList.length === 0) {
-        // Objeto vacío {} no representa una selección fuera de rango; cualquier texto basura sí
-        if (typeof ans === 'object' && ans !== null && Object.keys(ans).length === 0) return false;
+        if (typeof ans === 'object' && ans !== null) {
+          const vals = Object.values(ans as Record<string, unknown>);
+          if (vals.length === 0 || vals.every(v => v === false || v === '' || v === null || v === undefined)) {
+            return false;
+          }
+        }
         return true;
       }
       return parsedList.some(parsed => parsed < 0 || parsed >= maxOptions);
@@ -355,11 +361,10 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
  * - Examen sin preguntas.
  * - Respuestas con IDs no existentes en el examen.
  * - Entregas históricas consolidadas sin desglose de respuestas pero con nota previa.
- * - Respuestas con índices u opciones fuera del rango válido actual.
  * 
- * Advertencia de Riesgo (Soft Warning):
- * - El examen fue actualizado después de la entrega (exam.actualizado > sub.fecha),
- *   pero todos los IDs y respuestas son compatibles y válidos dentro de rango.
+ * Advertencia de Riesgo (Soft Warning — permite calificar texto libre y guardar):
+ * - Respuestas objetivas con índices u opciones fuera del rango válido actual (p. ej. tras editar opciones).
+ * - Examen actualizado después de la entrega (exam.actualizado > sub.fecha) con estructura compatible.
  */
 export function evaluateSubmissionIntegrity(
   sub?: Submission | null, 
@@ -369,7 +374,9 @@ export function evaluateSubmissionIntegrity(
   const examQuestionIds = examQuestions.map(q => q.id);
   const isExamEmpty = examQuestions.length === 0;
 
-  const studentAnswers = sub?.respuestas || {};
+  const studentAnswers = sub?.respuestas && typeof sub.respuestas === 'object' && !Array.isArray(sub.respuestas)
+    ? sub.respuestas
+    : {};
   const answerKeys = Object.keys(studentAnswers);
   const orphanKeys = answerKeys.filter(k => !examQuestionIds.includes(k));
   const hasOrphans = orphanKeys.length > 0;
@@ -382,19 +389,22 @@ export function evaluateSubmissionIntegrity(
   // Validación de respuestas fuera de rango por tipo
   const outOfRangeDetails: string[] = [];
   if (!isExamEmpty && !isMissingAnswersWithGrade) {
-    examQuestions.forEach(q => {
+    examQuestions.forEach((q, qIdx) => {
       const ans = studentAnswers[q.id];
       if (ans !== undefined && ans !== null && ans !== '') {
         if (isAnswerOutOfRange(q, ans)) {
-          outOfRangeDetails.push(`Pregunta #${q.id} (${q.tipo}): índice u opción fuera de rango.`);
+          const previewRaw = typeof ans === 'object' ? JSON.stringify(ans) : String(ans);
+          const preview = previewRaw.length > 80 ? `${previewRaw.slice(0, 77)}...` : previewRaw;
+          outOfRangeDetails.push(`Pregunta ${qIdx + 1} (${q.tipo}): valor fuera de rango o no reconocido (${preview}).`);
         }
       }
     });
   }
   const hasOutOfRangeAnswers = outOfRangeDetails.length > 0;
 
-  // Bloqueo duro: corrupción o incompatibilidad estructural demostrada
-  const isBlocked = isExamEmpty || hasOrphans || isMissingAnswersWithGrade || hasOutOfRangeAnswers;
+  // Bloqueo duro únicamente ante incompatibilidad estructural grave
+  // (no bloquear la calificación manual de preguntas de texto libre por 1 opción objetiva fuera de rango)
+  const isBlocked = isExamEmpty || hasOrphans || isMissingAnswersWithGrade;
   let reason: string | undefined = undefined;
 
   if (isExamEmpty) {
@@ -403,22 +413,28 @@ export function evaluateSubmissionIntegrity(
     reason = `La entrega contiene ${orphanKeys.length} respuesta(s) huérfana(s) no vinculadas a las preguntas del examen actual.`;
   } else if (isMissingAnswersWithGrade) {
     reason = `Esta entrega cuenta con una calificación histórica (${sub?.puntaje}%), pero no registra respuestas individuales desglosadas. Se bloquea el recálculo para impedir que sea sobrescrita a 0%.`;
-  } else if (hasOutOfRangeAnswers) {
-    reason = `La entrega contiene ${outOfRangeDetails.length} respuesta(s) con opciones eliminadas o fuera de rango. Se bloquea el recálculo para proteger la calificación.`;
   }
 
-  // Advertencia de riesgo temporal (exam.actualizado > sub.fecha)
-  // No bloquea la calificación manual de preguntas abiertas ni la persistencia si la estructura es compatible
+  // Advertencias no bloqueantes: permiten calificar preguntas abiertas y guardar
   let isWarning = false;
-  let warningReason: string | undefined = undefined;
+  const warningParts: string[] = [];
+  if (!isBlocked && hasOutOfRangeAnswers) {
+    isWarning = true;
+    warningParts.push(
+      `Se detectó ${outOfRangeDetails.length} respuesta(s) objetiva(s) con opciones fuera de rango o en formato antiguo (${outOfRangeDetails.join(' ')}). Puedes calificar normalmente las preguntas de texto libre y guardar la evaluación.`
+    );
+  }
   if (!isBlocked && exam?.actualizado && sub?.fecha) {
     const examTime = new Date(exam.actualizado).getTime();
     const subTime = new Date(sub.fecha).getTime();
     if (!isNaN(examTime) && !isNaN(subTime) && examTime > subTime) {
       isWarning = true;
-      warningReason = `El examen fue actualizado (${exam.actualizado.slice(0, 10)}) después de la entrega del estudiante (${sub.fecha.slice(0, 10)}). Las preguntas son compatibles; se recomienda verificar antes de guardar.`;
+      warningParts.push(
+        `El examen fue actualizado (${exam.actualizado.slice(0, 10)}) después de la entrega del estudiante (${sub.fecha.slice(0, 10)}).`
+      );
     }
   }
+  const warningReason = warningParts.length > 0 ? warningParts.join(' ') : undefined;
 
   return {
     hasOrphans,

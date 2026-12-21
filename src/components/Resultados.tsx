@@ -1408,10 +1408,14 @@ export default function Resultados({
                   <div className="mt-4 w-full bg-blue-50/90 border border-blue-200 text-blue-900 p-3.5 rounded-xl text-left flex items-start gap-3">
                     <AlertCircle className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
                     <div className="text-xs">
-                      <p className="font-bold text-blue-950 mb-0.5">Aviso de Modificación Posterior del Examen</p>
+                      <p className="font-bold text-blue-950 mb-0.5">
+                        {activeOrphanStatus.hasOutOfRangeAnswers
+                          ? 'Aviso de Revisión de Respuestas'
+                          : 'Aviso de Modificación Posterior del Examen'}
+                      </p>
                       <p className="text-blue-800 leading-relaxed">{activeOrphanStatus.warningReason}</p>
                       <p className="mt-1 font-semibold text-[11px] text-blue-700">
-                        La estructura de preguntas es compatible. Puede calificar preguntas abiertas y guardar la evaluación normalmente.
+                        Puedes calificar normalmente las preguntas abiertas y guardar la evaluación.
                       </p>
                     </div>
                   </div>
@@ -2015,7 +2019,7 @@ export default function Resultados({
                       <span>Respuestas con opciones eliminadas o fuera de rango:</span>
                     </div>
                     <p className="text-[11px] text-rose-700 dark:text-rose-400 mb-2">
-                      La entrega contiene respuestas a opciones que ya no existen en la definición actual del examen. Se bloquea el guardado para evitar recalcular con datos truncados:
+                      La entrega contiene respuestas objetivas con opciones fuera del rango actual o en formato antiguo. Puedes calificar normalmente las preguntas de texto libre y guardar la evaluación; revisa estos ítems:
                     </p>
                     <ul className="list-disc list-inside space-y-1 text-rose-800 dark:text-rose-300 text-[11px]">
                       {activeOrphanStatus.outOfRangeDetails.map((detail, dIdx) => (
