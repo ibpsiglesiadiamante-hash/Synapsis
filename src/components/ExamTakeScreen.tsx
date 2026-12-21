@@ -9,7 +9,7 @@ import {
   Clock, GraduationCap, School, Milestone, Lock 
 } from 'lucide-react';
 import { Exam, Question, Submission, Institution, Parcial, Subject, Semester, User } from '../types';
-import { uid, now, getStudentExamAttemptStatus } from '../lib/db';
+import { uid, now, getStudentExamAttemptStatus, getEffectivePassingPercent, isScoreApproved, formatGrade5 } from '../lib/db';
 import { normalizeExamQuestions, isIncisoItemVF, isQuestionIncisosVF, toNumericIndexArray } from '../lib/questionAdapter';
 import AutoExpandingTextarea from './AutoExpandingTextarea';
 
@@ -431,7 +431,7 @@ export default function ExamTakeScreen({
     });
 
     const percent = maxPtsSum > 0 ? Math.round((autoEarnedSum / maxPtsSum) * 100) : 0;
-    const isApproved = percent >= (exam.aprobacion || 60);
+    const isApproved = isScoreApproved(percent, exam.aprobacion);
 
     const formatElapsedTime = () => {
       if (exam.tiempo === 0) return '—';
@@ -1493,7 +1493,7 @@ export default function ExamTakeScreen({
             <span className="text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-semibold mt-2">{exam.materia}</span>
             
             <p className="text-xs text-slate-500 mt-3 leading-relaxed max-w-sm">
-              Tu examen ha sido registrado. Nota mínima requerida para aprobar: {exam.aprobacion}%
+              Tu examen ha sido registrado. Nota mínima requerida para aprobar: {getEffectivePassingPercent(exam.aprobacion)}% ({formatGrade5(getEffectivePassingPercent(exam.aprobacion))} / 5.0)
             </p>
             {!attemptStatus.isUnlimited && (
               <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2.5 leading-relaxed max-w-sm">

@@ -9,7 +9,7 @@ import {
   CheckSquare, CircleDot, HelpCircle, Eye, EyeOff, LayoutGrid 
 } from 'lucide-react';
 import { Exam, Question, Parcial, Subject, Semester } from '../types';
-import { uid } from '../lib/db';
+import { uid, PASSING_SCORE_PERCENT, getEffectivePassingPercent } from '../lib/db';
 import { saveDocToSupabase } from '../lib/supabase';
 import AutoExpandingTextarea from './AutoExpandingTextarea';
 import { getDefaultExamTitle, getBibleVerseForSubject } from '../lib/examPresets';
@@ -182,7 +182,7 @@ export default function ExamBuilder({
   const [description, setDescription] = useState(exam.descripcion || '');
   const [tiempo, setTiempo] = useState(exam.tiempo !== undefined ? exam.tiempo : 60);
   const [intentos, setIntentos] = useState(exam.intentos !== undefined ? exam.intentos : 1);
-  const [aprobacion, setAprobacion] = useState(exam.aprobacion !== undefined ? exam.aprobacion : 60);
+  const [aprobacion, setAprobacion] = useState(exam.aprobacion !== undefined ? getEffectivePassingPercent(exam.aprobacion) : PASSING_SCORE_PERCENT);
   const [aleatorio, setAleatorio] = useState(exam.aleatorio ?? false);
   const [mostrarNota, setMostrarNota] = useState(exam.mostrarNota ?? true);
   const [examStatus, setExamStatus] = useState<'borrador' | 'activo' | 'cerrado'>(exam.estado || 'borrador');
@@ -345,7 +345,7 @@ export default function ExamBuilder({
         setDescription(currentExam.descripcion || '');
         setTiempo(currentExam.tiempo);
         setIntentos(currentExam.intentos);
-        setAprobacion(currentExam.aprobacion);
+        setAprobacion(getEffectivePassingPercent(currentExam.aprobacion));
         setAleatorio(currentExam.aleatorio);
         setMostrarNota(currentExam.mostrarNota);
         setExamStatus(currentExam.estado || 'borrador');
@@ -1761,15 +1761,16 @@ export default function ExamBuilder({
                   </select>
                 </div>
                 <div className="col-span-12 md:col-span-2">
-                  <label className="text-xs font-semibold text-slate-600 block mb-1">Nota aprobatoria</label>
+                  <label className="text-xs font-semibold text-slate-600 block mb-1">Nota aprobatoria (%)</label>
                   <input 
                     type="number" 
-                    min={1} 
+                    min={70} 
                     max={100}
                     value={aprobacion} 
                     onChange={e => setAprobacion(Number(e.target.value))}
                     className="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white"
                   />
+                  <span className="text-[10px] text-slate-400 block mt-0.5">Mín. 70% = 3.5 / 5.0</span>
                 </div>
               </div>
 

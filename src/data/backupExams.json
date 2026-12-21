@@ -575,7 +575,7 @@
       "creado": "2026-09-08T02:58:02.189Z",
       "headerSubtitle": "“Debes comprometerte con todo tu ser a cumplir cada uno\nde estos mandatos que hoy te entrego” Deuteronomio 6:6",
       "aleatorio": false,
-      "aprobacion": 50,
+      "aprobacion": 70,
       "mostrarNota": false
     },
     {
@@ -583,7 +583,7 @@
       "headerSubtitle": "",
       "creado": "2026-09-11T00:16:07.374Z",
       "parcialId": "1a07f7e962d_c11ee027",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "mostrarNota": true,
       "preguntas": [
         {
@@ -1010,7 +1010,7 @@
       "titulo": "EVALUACIÓN I - INSTITUTO BÍBLICO PATRICIO SYMES - \nGEOGRAFIA BIBLICA \n(UNIDAD I-IV / Páginas 8 – 51)",
       "tiempo": 90,
       "aleatorio": false,
-      "aprobacion": 50,
+      "aprobacion": 70,
       "estado": "activo",
       "subtitulo": "",
       "intentos": 1,
@@ -1364,7 +1364,7 @@
     {
       "id": "1a09c2ef035_86cfd5db",
       "actualizado": "2026-09-16T16:02:54.422Z",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "parcialId": "1a07eeeb300_be417f68",
       "materia": "1a07ed96600_e4b34393",
       "intentos": 1,
@@ -1712,7 +1712,7 @@
       "creado": "2026-09-10T02:48:34.486Z",
       "actualizado": "2026-09-11T23:42:21.950Z",
       "estado": "borrador",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "intentos": 1,
       "parcialId": "1a07ee112ca_a31b6f13",
       "tiempo": 60,
@@ -1853,7 +1853,7 @@
       "docenteId": "1a07e62e17f_8c2a9988",
       "tiempo": 60,
       "titulo": "PRIMERA EVALUACIÓN - APOCALIPSIS I",
-      "aprobacion": 60,
+      "aprobacion": 70,
       "mostrarNota": true,
       "estado": "borrador",
       "materia": "APOCALIPSIS I",
@@ -1936,7 +1936,7 @@
       "tiempo": 60,
       "actualizado": "2026-09-18T15:21:43.765Z",
       "estado": "borrador",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "aleatorio": false
     },
     {
@@ -1947,7 +1947,7 @@
       "titulo": "EVALUACIÓN II -  INSTITUTO BÍBLICO PATRICIO SYMES",
       "tiempo": 60,
       "preguntas": [],
-      "aprobacion": 50,
+      "aprobacion": 70,
       "aleatorio": false,
       "mostrarNota": true,
       "materia": "PROFETAS MAYORES I",
@@ -2193,7 +2193,7 @@
       ],
       "parcialId": "1a07ef00ed7_85da3677",
       "descripcion": "",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "materia": "PROFETAS MAYORES I",
       "subtitulo": "“Porque un niño nos ha nacido, un hijo nos ha sido dado, y la soberanía reposará sobre sus hombros. Y se llamará su nombre Admirable Consejero, Dios Poderoso, Padre Eterno, Príncipe de Paz” Isaías 9:6",
       "intentos": 1,
@@ -2211,7 +2211,7 @@
       "id": "mu4dg4w29cn8e",
       "actualizado": "2026-09-17T03:32:41.353Z",
       "parcialId": "1a07ef05d1f_8313e6ff",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "preguntas": [
         {
           "correctas": [],
@@ -2877,13 +2877,13 @@
       ],
       "actualizado": "2026-09-17T03:33:15.918Z",
       "parcialId": "1a07ee20111_5e0858b0",
-      "aprobacion": 50
+      "aprobacion": 70
     },
     {
       "id": "mu4w4opypuq0t",
       "actualizado": "2026-09-17T03:33:48.882Z",
       "parcialId": "1a07eef2a68_87c428e5",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "preguntas": [
         {
           "id": "mu4w8r440125e",
@@ -3765,7 +3765,7 @@
     {
       "id": "mu8u1rhmslpfs",
       "aleatorio": false,
-      "aprobacion": 50,
+      "aprobacion": 70,
       "actualizado": "2026-09-20T06:00:47.786Z",
       "docenteId": "admin-fallback-id",
       "bannerUrl": "https://images.unsplash.com/photo-1506880018603-83d5b814b5a6?auto=format&fit=crop&w=1200&q=80",
@@ -3887,7 +3887,7 @@
       "creado": "2026-09-19T20:23:53.735Z",
       "intentos": 1,
       "actualizado": "2026-09-19T23:34:04.139Z",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "parcialId": "1a07ee112ca_a31b6f13",
       "preguntas": []
     },
@@ -3895,7 +3895,7 @@
       "id": "mu94hxazxn8kf",
       "creado": "2026-09-20T01:13:50.555Z",
       "parcialId": "1a07eeeb300_be417f68",
-      "aprobacion": 50,
+      "aprobacion": 70,
       "mostrarNota": false,
       "intentos": 1,
       "preguntas": [],
@@ -3926,7 +3926,7 @@
       "subtitulo": "",
       "actualizado": "2026-09-20T01:21:21.773Z",
       "aleatorio": false,
-      "aprobacion": 50,
+      "aprobacion": 70,
       "creado": "2026-09-20T01:19:43.743Z"
     }
   ]

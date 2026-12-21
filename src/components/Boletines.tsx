@@ -10,7 +10,7 @@ import {
   FileSpreadsheet, Users, Search, ChevronLeft, ChevronRight, TrendingUp, AlertCircle
 } from 'lucide-react';
 import { User, Subject, Semester, Parcial, GradeRecord } from '../types';
-import { fmtDate } from '../lib/db';
+import { fmtDate, PASSING_GRADE_5, isGrade5Approved } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 
 interface BoletinesProps {
@@ -88,7 +88,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     });
 
     const finalAverage = totalWeight > 0 ? Number((totalScore / totalWeight).toFixed(2)) : 0;
-    const isApproved = finalAverage >= 3.0; // Standard Latin pass mark is 3.0/5.0
+    const isApproved = isGrade5Approved(finalAverage); // Global passing threshold: 3.5/5.0 (70%)
 
     // Performance band
     let performance = 'Bajo';
@@ -99,7 +99,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     } else if (finalAverage >= 4.0) {
       performance = 'Alto';
       labelColor = 'text-emerald-600 bg-emerald-50 border-emerald-150';
-    } else if (finalAverage >= 3.0) {
+    } else if (finalAverage >= PASSING_GRADE_5) {
       performance = 'Básico';
       labelColor = 'text-amber-600 bg-amber-50 border-amber-150';
     }
@@ -133,7 +133,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     } else if (generalAverage >= 4.0) {
       generalPerformance = 'DESEMPEÑO ALTO ⭐';
       performanceSummaryDesc = 'El estudiante ha alcanzado satisfactoriamente los logros con un nivel sobresaliente en la mayoría de áreas.';
-    } else if (generalAverage >= 3.0) {
+    } else if (generalAverage >= PASSING_GRADE_5) {
       generalPerformance = 'DESEMPEÑO BÁSICO 👍';
       performanceSummaryDesc = 'El estudiante cumple con los requisitos mínimos esenciales. Se recomienda afianzar hábitos de estudio.';
     } else {
@@ -193,7 +193,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     csvContent += `INFORMACIÓN DEL ESTUDIANTE;;INFORMACIÓN DEL REPORTE\n`;
     csvContent += `Estudiante;${targetStudent.nombre};Semestre;${targetSemester.nombre}\n`;
     csvContent += `Identificación;${targetStudent.cedula || '---'};Asistencia;${attendanceRate}%\n`;
-    csvContent += `Correo;${targetStudent.email};Estado Académico;${generalAverage >= 3.0 ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO'}\n`;
+    csvContent += `Correo;${targetStudent.email};Estado Académico;${isGrade5Approved(generalAverage) ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO'}\n`;
     csvContent += `;;Promedio General;${generalAverage.toFixed(2).replace('.', ',')}\n\n`;
     
     csvContent += `ASIGNATURA;CÓDIGO;`;
@@ -274,7 +274,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
       });
 
       const finalAverage = totalWeight > 0 ? Number((subScore / totalWeight).toFixed(2)) : 0;
-      const isApproved = finalAverage >= 3.0;
+      const isApproved = isGrade5Approved(finalAverage);
 
       totalScore += finalAverage;
       gradedSubjectsCount++;
@@ -331,7 +331,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
   const classAverage = totalStudentsInSemester > 0
     ? Number((activeStudentsInCollective.reduce((acc, s) => acc + s.generalAverage, 0) / totalStudentsInSemester).toFixed(2))
     : 0;
-  const passingStudentsCount = activeStudentsInCollective.filter(s => s.generalAverage >= 3.0).length;
+  const passingStudentsCount = activeStudentsInCollective.filter(s => isGrade5Approved(s.generalAverage)).length;
   const classPassingRate = totalStudentsInSemester > 0
     ? Math.round((passingStudentsCount / totalStudentsInSemester) * 100)
     : 0;
@@ -382,7 +382,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
       
       const academicStatus = item.gradedSubjectsCount === 0 
         ? 'SIN NOTAS' 
-        : (item.generalAverage >= 3.0 ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO');
+        : (isGrade5Approved(item.generalAverage) ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO');
         
       csvContent += `${item.generalAverage.toFixed(2).replace('.', ',')};${item.approvedSubjectsCount};${item.failedSubjectsCount};"${academicStatus}"\n`;
     });
@@ -666,8 +666,8 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
               </div>
               <div className="grid grid-cols-3 font-medium">
                 <span className="text-slate-400 font-semibold">Estado Acad.:</span>
-                <span className={`col-span-2 font-black ${generalAverage >= 3.0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                  {generalAverage >= 3.0 ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO'}
+                <span className={`col-span-2 font-black ${isGrade5Approved(generalAverage) ? 'text-emerald-700' : 'text-rose-600'}`}>
+                  {isGrade5Approved(generalAverage) ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO'}
                 </span>
               </div>
             </div>
@@ -684,7 +684,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                     {activeParciales.map(p => (
                       <th key={p.id} className="py-3 px-3 font-extrabold text-slate-600 text-center">{p.nombre} ({p.porcentaje}%)</th>
                     ))}
-                    <th className="py-3 px-4 font-black text-slate-800 text-center">Definitiva (3.0 mínimo)</th>
+                    <th className="py-3 px-4 font-black text-slate-800 text-center">Definitiva ({PASSING_GRADE_5.toFixed(1)} mínimo)</th>
                     <th className="py-3 px-4 font-black text-slate-800 text-center">Nivel Desempeño</th>
                   </tr>
                 </thead>
@@ -952,7 +952,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                       const studentName = item.student.nombre;
                       const studentId = item.student.id;
                       
-                      const isPassing = item.generalAverage >= 3.0;
+                      const isPassing = isGrade5Approved(item.generalAverage);
                       let performanceBadge = 'bg-rose-50 text-rose-700 border-rose-100 font-bold';
                       let performanceText = 'Bajo';
                       
@@ -965,7 +965,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                       } else if (item.generalAverage >= 4.0) {
                         performanceBadge = 'bg-emerald-50 text-emerald-700 border-emerald-200 font-bold';
                         performanceText = 'Alto';
-                      } else if (item.generalAverage >= 3.0) {
+                      } else if (item.generalAverage >= PASSING_GRADE_5) {
                         performanceBadge = 'bg-amber-50 text-amber-700 border-amber-100';
                         performanceText = 'Básico';
                       }
@@ -1004,7 +1004,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                               <td 
                                 key={sub.id} 
                                 className={`py-3 px-3 text-center font-mono text-[11px]`}
-                                style={hasGrade ? { color: val! >= 3.0 ? '#059669' : '#e11d48', fontWeight: 'bold' } : { color: '#94a3b8' }}
+                                style={hasGrade ? { color: isGrade5Approved(val) ? '#059669' : '#e11d48', fontWeight: 'bold' } : { color: '#94a3b8' }}
                                 title={titleText}
                               >
                                 {hasGrade ? val!.toFixed(2) : '—'}

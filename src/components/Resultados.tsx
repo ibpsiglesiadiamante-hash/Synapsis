@@ -12,7 +12,8 @@ import {
 import { User, Exam, Submission, Subject, Parcial, RecycleItem } from '../types';
 import { 
   avatarColor, avatarLetter, fmtDate, fmtTime, now, cleanExamTitle, formatGrade5, sortExamsBySubjectAndSequence,
-  EXTRA_ATTEMPTS_KEY, EXTRA_ATTEMPTS_META_KEY, getStudentExamAttemptStatus, StudentExamAttemptStatus, getRecycleBin
+  EXTRA_ATTEMPTS_KEY, EXTRA_ATTEMPTS_META_KEY, getStudentExamAttemptStatus, StudentExamAttemptStatus, getRecycleBin,
+  PASSING_SCORE_PERCENT, isScoreApproved
 } from '../lib/db';
 import { fetchExamsByIdsFromSupabase } from '../lib/supabase';
 import { normalizeExamQuestions, detectOrphanAnswers, countCompoundQuestions, SubmissionIntegrityResult, isIncisoItemVF, isQuestionIncisosVF, toNumericIndexArray, toSafeRecord } from '../lib/questionAdapter';
@@ -385,7 +386,7 @@ export default function Resultados({
     estado: 'cerrado',
     tiempo: 0,
     intentos: 1,
-    aprobacion: 60,
+    aprobacion: PASSING_SCORE_PERCENT,
     aleatorio: false,
     mostrarNota: false,
     preguntas: [],
@@ -485,7 +486,7 @@ export default function Resultados({
       } else if (q.tipo === 'abierta' || q.tipo === 'escala' || q.tipo === 'incisos') {
         const score = manualScores[q.id] !== undefined ? Number(manualScores[q.id]) : 0;
         manualSum += score;
-        if (score >= q.puntos * 0.6) {
+        if (score >= q.puntos * 0.7) {
           correctCount++;
         } else {
           incorrectCount++;
@@ -602,7 +603,7 @@ export default function Resultados({
     });
 
     const finalScore = totalMax > 0 ? Math.round(((autoSum + manualSum) / totalMax) * 100) : sub.puntaje;
-    const isApproved = finalScore >= (exam.aprobacion || 60);
+    const isApproved = isScoreApproved(finalScore, exam.aprobacion);
     const timeNow = now();
 
     const updatedSubs = submissions.map(s => {
@@ -682,7 +683,7 @@ export default function Resultados({
       const student = users.find(u => u.id === sub.estudianteId);
       const studentName = student ? student.nombre : (sub.estudianteNombre || 'Estudiante');
       const examTitle = ex ? ex.titulo.replace(/\n/g, ' ') : 'Examen';
-      return `${i + 1}. ${studentName} | ${examTitle} | Puntaje: ${sub.puntaje}/100 | ${sub.aprobado ? 'APROBADO' : 'REPROBADO'} | Fecha: ${fmtDate(sub.fecha)}`;
+      return `${i + 1}. ${studentName} | ${examTitle} | Puntaje: ${sub.puntaje}/100 | ${isScoreApproved(sub.puntaje, ex?.aprobacion) ? 'APROBADO' : 'REPROBADO'} | Fecha: ${fmtDate(sub.fecha)}`;
     });
     const textToCopy = `=== REGISTRO DE EXÁMENES REALIZADOS ===\nTotal Evaluaciones Presentadas: ${submissions.length}\n\n` + summaryLines.join('\n');
     navigator.clipboard.writeText(textToCopy);
@@ -856,7 +857,7 @@ export default function Resultados({
             const examSubs = [...submissions.filter(s => s.examenId === exam.id)].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
             const totalScore = examSubs.reduce((acc, current) => acc + current.puntaje, 0);
             const avgScore = examSubs.length ? Math.round(totalScore / examSubs.length) : 0;
-            const passCount = examSubs.filter(s => s.aprobado).length;
+            const passCount = examSubs.filter(s => isScoreApproved(s.puntaje, exam.aprobacion)).length;
             const subjectObj = (subjects || []).find(s => s.id === exam.materia || s.nombre.toLowerCase().trim() === exam.materia.toLowerCase().trim());
             const subjectName = subjectObj?.nombre || exam.materia;
 
@@ -995,7 +996,7 @@ export default function Resultados({
                               </td>
                               <td className="py-3 px-4">
                                 <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold border rounded-full ${
-                                  s.aprobado 
+                                  isScoreApproved(s.puntaje, exam.aprobacion)
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100' 
                                     : 'bg-rose-50 text-rose-700 border-rose-105'
                                 }`}>
@@ -1009,7 +1010,7 @@ export default function Resultados({
                                     <AlertCircle className="w-3.5 h-3.5 animate-pulse" />
                                     <span>Pendiente grading</span>
                                   </span>
-                                ) : s.aprobado ? (
+                                ) : isScoreApproved(s.puntaje, exam.aprobacion) ? (
                                   <span className="text-emerald-600 text-xs font-bold">Aprobado</span>
                                 ) : (
                                   <span className="text-rose-600 text-xs font-bold">Reprobado</span>
@@ -1276,7 +1277,7 @@ export default function Resultados({
                               </td>
                               <td className="py-2.5 px-3">
                                 <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-bold border rounded-full tabular-nums ${
-                                  s.aprobado
+                                  isScoreApproved(s.puntaje, group.cloudExam?.aprobacion)
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
                                     : 'bg-rose-50 text-rose-700 border-rose-200'
                                 }`}>
@@ -1361,13 +1362,13 @@ export default function Resultados({
               {/* Score circle layout */}
               <div className="text-center py-4 flex flex-col items-center">
                 <div className={`w-[96px] h-[96px] rounded-full flex flex-col items-center justify-center border-4 ${
-                  activeSub.aprobado 
+                  isScoreApproved(activeSub.puntaje, activeExam.aprobacion)
                     ? 'border-emerald-500 bg-emerald-50 text-emerald-700' 
                     : 'border-rose-500 bg-rose-50 text-rose-700'
                 }`}>
                   <span className="text-2xl font-extrabold">{activeSub.puntaje}%</span>
                   <span className="text-[10px] font-bold uppercase tracking-wide mt-0.5">
-                    {activeSub.aprobado ? 'Aprobado' : 'Reprobado'}
+                    {isScoreApproved(activeSub.puntaje, activeExam.aprobacion) ? 'Aprobado' : 'Reprobado'}
                   </span>
                 </div>
                 <h4 className="text-base font-bold text-slate-800 mt-2.5">{grName}</h4>
@@ -2037,7 +2038,7 @@ export default function Resultados({
                       <span>Registro de Auditoría y Consulta Histórica</span>
                     </div>
                     <div className="text-[11px] text-slate-600 dark:text-slate-400 space-y-1 leading-relaxed">
-                      <p>• Calificación original preservada: <strong className="text-slate-900 dark:text-slate-200">{activeSub.puntaje}%</strong> ({activeSub.aprobado ? 'Aprobado' : 'Reprobado'})</p>
+                      <p>• Calificación original preservada: <strong className="text-slate-900 dark:text-slate-200">{activeSub.puntaje}%</strong> ({isScoreApproved(activeSub.puntaje, activeExam.aprobacion) ? 'Aprobado' : 'Reprobado'})</p>
                       <p>• Fecha de entrega: <strong className="text-slate-900 dark:text-slate-200">{activeSub.fecha || 'No especificada'}</strong> | Tiempo: <strong className="text-slate-900 dark:text-slate-200">{activeSub.tiempoUsado || '—'}</strong></p>
                       <p>• Respuestas registradas en el envío: <strong className="text-slate-900 dark:text-slate-200">{Object.keys(activeSub.respuestas || {}).length}</strong></p>
                       <p className="mt-2 text-slate-500 italic">

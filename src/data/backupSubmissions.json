@@ -7,7 +7,7 @@
       "estudianteNombre": "FRANCISCO JAVIER BETANCOURT",
       "puntaje": 68,
       "autoPuntaje": 68,
-      "aprobado": true,
+      "aprobado": false,
       "correctas": 12,
       "incorrectas": 5,
       "tiempoUsado": "42m 10s",
@@ -136,7 +136,7 @@
       "parcialId": "1a07eeeb300_be417f68",
       "nota": 3.4,
       "notaEV1": 3.4,
-      "aprobado": true,
+      "aprobado": false,
       "comentario": "Examen: EVALUACIÓN I - APOCALIPSIS I capítulos 1 – 6 (68% - 3.4)",
       "creado": "2026-09-21T14:20:00.000Z",
       "actualizado": "2026-09-21T14:20:00.000Z"

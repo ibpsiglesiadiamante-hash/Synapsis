@@ -6,7 +6,7 @@
 import React, { useState, useMemo } from 'react';
 import { Milestone, Plus, Trash2, Edit2, Calendar, Target, Award, ChevronLeft, ChevronRight, Search, FileSpreadsheet, ShieldCheck } from 'lucide-react';
 import { Parcial, Semester, Subject, User, Exam, Submission } from '../types';
-import { uid, now, fmtDate, normalizeParcialPeriod } from '../lib/db';
+import { uid, now, fmtDate, normalizeParcialPeriod, PASSING_SCORE_PERCENT } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 import { saveDocToSupabase, deleteDocFromSupabase } from '../lib/supabase';
 import { createDefaultExamObject } from '../lib/examPresets';
@@ -217,7 +217,7 @@ export default function Parciales({
       docenteId: currentUser?.id,
       tiempo: 60,
       intentos: 1,
-      aprobacion: 60,
+      aprobacion: PASSING_SCORE_PERCENT,
     });
 
     const nextExams = [...(exams || []), newExam];

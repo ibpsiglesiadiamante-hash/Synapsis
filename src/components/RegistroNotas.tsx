@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { FileSpreadsheet, Plus, Trash2, Edit2, Search, UserCheck, AlertCircle, ChevronLeft, ChevronRight, Printer, Sparkles } from 'lucide-react';
 import { User, Subject, Parcial, GradeRecord, Assignment, AssignmentSubmission } from '../types';
-import { uid, now, fmtDate, avatarColor, avatarLetter } from '../lib/db';
+import { uid, now, fmtDate, avatarColor, avatarLetter, isGrade5Approved } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 
 interface RegistroNotasProps {
@@ -132,7 +132,7 @@ export default function RegistroNotas({
 
     // Calculate final grade: sum of three components, divided by 3
     const finalAvg = Number(((n1 + n2 + nT) / 3).toFixed(2));
-    const isApproved = finalAvg >= 3.0;
+    const isApproved = isGrade5Approved(finalAvg);
 
     const nextRecords = [...gradeRecords];
 
@@ -228,7 +228,7 @@ export default function RegistroNotas({
           ...existing,
           notaTrabajo: scaled5,
           nota: def,
-          aprobado: def >= 3.0,
+          aprobado: isGrade5Approved(def),
           comentario: existing.comentario ? `${existing.comentario} · [Trabajo sincronizado: ${assign.titulo} (${scaled5}/5.0)]` : `Trabajo: ${assign.titulo} (${scaled5}/5.0)`
         };
         updatedCount++;
@@ -244,7 +244,7 @@ export default function RegistroNotas({
           notaEV2: 3.0,
           notaTrabajo: scaled5,
           nota: def,
-          aprobado: def >= 3.0,
+          aprobado: isGrade5Approved(def),
           comentario: `Sincronizado de Trabajo: ${assign.titulo} (${scaled5}/5.0)`,
           creado: now()
         });
@@ -279,7 +279,7 @@ export default function RegistroNotas({
       const vT = (rec.notaTrabajo != null && !isNaN(rec.notaTrabajo)) ? Number(rec.notaTrabajo) : (rec.nota != null && !isNaN(rec.nota) ? Number(rec.nota) : 0);
       const vF = (rec.nota != null && !isNaN(rec.nota)) ? Number(rec.nota) : 0;
       
-      const aprStr = rec.aprobado ? "Aprobado" : "Reprobado";
+      const aprStr = isGrade5Approved(vF) ? "Aprobado" : "Reprobado";
       const obs = (rec.comentario || "").replace(/;/g, ",").replace(/\r?\n|\r/g, " ");
       const dateStr = fmtDate(rec.creado);
       
@@ -445,7 +445,7 @@ export default function RegistroNotas({
                       </td>
                       <td className="py-4 px-4 text-center">
                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-black border ${
-                          rec.aprobado 
+                          isGrade5Approved(vFinal)
                             ? 'bg-emerald-50 border-emerald-100 text-emerald-700' 
                             : 'bg-rose-50 border-rose-105 text-rose-700'
                         }`}>
@@ -660,7 +660,7 @@ export default function RegistroNotas({
                 <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs font-sans">
                   <span className="font-semibold text-slate-500 block">Promedio Definitivo:</span>
                   <span className={`px-2 py-1.5 rounded-lg font-black border text-xs ${
-                    ((Number(notaEV1) + Number(notaEV2) + Number(notaTrabajo)) / 3) >= 3.0
+                    isGrade5Approved((Number(notaEV1) + Number(notaEV2) + Number(notaTrabajo)) / 3)
                       ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
                       : 'bg-rose-50 border-rose-100 text-rose-700'
                   }`}>

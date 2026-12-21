@@ -10,7 +10,7 @@ import {
   Download, Users, Check, X, File, AlertCircle, ShieldCheck, Lock, Unlock, AlertTriangle 
 } from 'lucide-react';
 import { Assignment, User, Parcial, Subject, AssignmentSubmission, GradeRecord } from '../types';
-import { uid, now, fmtDate } from '../lib/db';
+import { uid, now, fmtDate, isGrade5Approved } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 
 interface TrabajosProps {
@@ -363,7 +363,7 @@ export default function Trabajos({
               ...existing,
               notaTrabajo: scaledGrade5,
               nota: finalGrade,
-              aprobado: finalGrade >= 3.0,
+              aprobado: isGrade5Approved(finalGrade),
               comentario: teacherFeedback.trim() 
                 ? `${existing.comentario ? `${existing.comentario} | ` : ''}Taller: ${teacherFeedback.trim()}`
                 : existing.comentario,
@@ -380,7 +380,7 @@ export default function Trabajos({
               notaEV2: 3.0,
               notaTrabajo: scaledGrade5,
               nota: finalGrade,
-              aprobado: finalGrade >= 3.0,
+              aprobado: isGrade5Approved(finalGrade),
               comentario: teacherFeedback.trim() ? `Trabajo entregado: ${teacherFeedback.trim()}` : 'Taller sincronizado',
               creado: now()
             });

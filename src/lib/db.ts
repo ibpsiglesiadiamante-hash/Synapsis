@@ -1843,6 +1843,27 @@ export function cleanExamTitle(rawTitle?: string): string {
   return t;
 }
 
+export const PASSING_SCORE_PERCENT = 70; // 70% = 3.5 / 5.0
+export const PASSING_GRADE_5 = 3.5; // Escala institucional 0.0 - 5.0
+
+export function getEffectivePassingPercent(examAprobacion?: number | null): number {
+  const raw = typeof examAprobacion === 'number' ? examAprobacion : Number(examAprobacion);
+  if (isNaN(raw) || raw <= 0) return PASSING_SCORE_PERCENT;
+  return Math.max(PASSING_SCORE_PERCENT, raw);
+}
+
+export function isScoreApproved(scorePercent?: number | null, examAprobacion?: number | null): boolean {
+  const num = typeof scorePercent === 'number' ? scorePercent : Number(scorePercent);
+  if (isNaN(num)) return false;
+  return num >= getEffectivePassingPercent(examAprobacion);
+}
+
+export function isGrade5Approved(grade?: number | null): boolean {
+  const num = typeof grade === 'number' ? grade : Number(grade);
+  if (isNaN(num)) return false;
+  return num >= PASSING_GRADE_5;
+}
+
 export function formatGrade5(score?: number): string {
   if (typeof score !== 'number' || isNaN(score)) return '0.0';
   const val = score <= 5 ? score : (score / 20);

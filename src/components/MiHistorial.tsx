@@ -30,7 +30,10 @@ import {
   normalizeString,
   normalizeSemesterCanonicalKey,
   resolveExamSubjectName,
-  SEMESTRES_OFICIALES
+  SEMESTRES_OFICIALES,
+  PASSING_GRADE_5,
+  isGrade5Approved,
+  isScoreApproved
 } from '../lib/db';
 
 interface MiHistorialProps {
@@ -205,7 +208,7 @@ export default function MiHistorial({
   }, [scopedGradeRecords]);
 
   const approvedCount = useMemo(() => {
-    return scopedGradeRecords.filter(r => r.aprobado != null ? r.aprobado : Number(r.nota) >= 3.0).length;
+    return scopedGradeRecords.filter(r => isGrade5Approved(r.nota)).length;
   }, [scopedGradeRecords]);
 
   // 2. Filtered Assignment Submissions
@@ -484,7 +487,7 @@ export default function MiHistorial({
               </span>
               <span className="text-xs text-slate-400">/ {scopedGradeRecords.length}</span>
             </div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Nota mínima de aprobación: 3.0</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">Nota mínima de aprobación: {PASSING_GRADE_5.toFixed(1)}</div>
           </div>
 
           <div className="bg-white/5 backdrop-blur-xs rounded-2xl p-3.5 border border-white/10">
@@ -526,7 +529,7 @@ export default function MiHistorial({
               <span>{isStaff ? 'Evolución de Notas por Semestre' : 'Mi Progreso de Notas por Semestre'}</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Rendimiento promedio en escala de 0.0 a 5.0 (línea de aprobación mínima: 3.0)
+              Rendimiento promedio en escala de 0.0 a 5.0 (línea de aprobación mínima: {PASSING_GRADE_5.toFixed(1)})
             </p>
           </div>
 
@@ -614,11 +617,11 @@ export default function MiHistorial({
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 600 }} />
                 <ReferenceLine
-                  y={3}
+                  y={PASSING_GRADE_5}
                   stroke="#10b981"
                   strokeDasharray="4 4"
                   label={{
-                    value: 'Mín. 3.0',
+                    value: `Mín. ${PASSING_GRADE_5.toFixed(1)}`,
                     position: 'insideTopRight',
                     fill: '#059669',
                     fontSize: 11,
@@ -812,7 +815,7 @@ export default function MiHistorial({
             <Sparkles className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <strong className="font-extrabold text-amber-950 block">Sistema Oficial de Ponderación por Componentes:</strong>
-              La nota definitiva de cada corte se compone de: <strong>Evaluación 1 (33.3%)</strong> + <strong>Evaluación 2 (33.3%)</strong> + <strong>Trabajos Académicos (33.3%)</strong>. La nota mínima para aprobar es <strong>3.0 / 5.0</strong>.
+              La nota definitiva de cada corte se compone de: <strong>Evaluación 1 (33.3%)</strong> + <strong>Evaluación 2 (33.3%)</strong> + <strong>Trabajos Académicos (33.3%)</strong>. La nota mínima para aprobar es <strong>{PASSING_GRADE_5.toFixed(1)} / 5.0</strong>.
             </div>
           </div>
 
@@ -861,7 +864,7 @@ export default function MiHistorial({
                       const ev2 = typeof rec.notaEV2 === 'number' && !isNaN(rec.notaEV2) ? rec.notaEV2 : (typeof rec.nota === 'number' ? rec.nota : 0);
                       const nTrab = typeof rec.notaTrabajo === 'number' && !isNaN(rec.notaTrabajo) ? rec.notaTrabajo : (typeof rec.nota === 'number' ? rec.nota : 0);
                       const def = typeof rec.nota === 'number' && !isNaN(rec.nota) ? rec.nota : 0;
-                      const isPassed = rec.aprobado != null ? rec.aprobado : (def >= 3.0);
+                      const isPassed = isGrade5Approved(def);
 
                       return (
                         <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
@@ -1068,7 +1071,7 @@ export default function MiHistorial({
                           <td className="py-3.5 px-4 text-center">
                             {subItem.scaled5 != null ? (
                               <span className={`text-sm font-black px-2.5 py-1 rounded-xl shadow-xs border ${
-                                subItem.scaled5 >= 3.0
+                                isGrade5Approved(subItem.scaled5)
                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                   : 'bg-rose-50 text-rose-700 border-rose-200'
                               }`}>
@@ -1181,6 +1184,7 @@ export default function MiHistorial({
                     const exam = exams.find(e => e.id === s.examenId);
                     const student = users.find(u => u.id === s.estudianteId);
                     const isPending = s.estado === 'pendiente';
+                    const isExamApproved = isScoreApproved(s.puntaje, exam?.aprobacion);
                     const subjectLabel = exam ? resolveExamSubjectName(exam, subjects) : '—';
 
                     return (
@@ -1199,7 +1203,7 @@ export default function MiHistorial({
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-center">
-                          <span className="text-base font-extrabold" style={{ color: s.aprobado ? 'var(--success, #059669)' : 'var(--danger, #e11d48)' }}>
+                          <span className="text-base font-extrabold" style={{ color: isExamApproved ? 'var(--success, #059669)' : 'var(--danger, #e11d48)' }}>
                             {formatGrade5(s.puntaje)}
                           </span>
                           <div className="text-[10px] text-slate-400 font-medium">({s.puntaje}%)</div>
@@ -1209,7 +1213,7 @@ export default function MiHistorial({
                             <span className="badge inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-amber-50 border border-amber-100 text-amber-700 font-bold">
                               Pendiente Calificación
                             </span>
-                          ) : s.aprobado ? (
+                          ) : isExamApproved ? (
                             <span className="badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-emerald-50 border border-emerald-100 text-emerald-700 font-bold">
                               <CheckCircle className="w-3 h-3 text-emerald-600" />
                               <span>Aprobado</span>

@@ -181,7 +181,7 @@ export interface Exam {
   estado: 'borrador' | 'activo' | 'cerrado';
   tiempo: number; // in minutes, 0 for unlimited
   intentos: number; // 0 for unlimited
-  aprobacion: number; // percentage, e.g. 60
+  aprobacion: number; // percentage, minimum 70 (= 3.5 / 5.0)
   aleatorio: boolean;
   mostrarNota: boolean;
   creado: string;

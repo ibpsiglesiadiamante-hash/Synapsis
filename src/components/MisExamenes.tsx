@@ -11,7 +11,7 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import { User, Exam, Parcial, Subject, Semester } from '../types';
-import { fmtDate, uid, now, cleanExamTitle, resolveExamSemester, SEMESTRES_OFICIALES, sortExamsBySubjectAndSequence } from '../lib/db';
+import { fmtDate, uid, now, cleanExamTitle, resolveExamSemester, SEMESTRES_OFICIALES, sortExamsBySubjectAndSequence, PASSING_SCORE_PERCENT, getEffectivePassingPercent } from '../lib/db';
 import { SearchableSelect, SelectOption } from './SearchableSelect';
 import { getDefaultExamTitle, getBibleVerseForSubject } from '../lib/examPresets';
 
@@ -66,7 +66,7 @@ export default function MisExamenes({
   const [description, setDescription] = useState('');
   const [tiempo, setTiempo] = useState(60);
   const [intentos, setIntentos] = useState(1);
-  const [aprobacion, setAprobacion] = useState(60);
+  const [aprobacion, setAprobacion] = useState(PASSING_SCORE_PERCENT);
   const [estado, setEstado] = useState<'borrador' | 'activo'>('borrador');
   const [aleatorio, setAleatorio] = useState(false);
   const [mostrarNota, setMostrarNota] = useState(true);
@@ -324,7 +324,7 @@ export default function MisExamenes({
       estado,
       tiempo: Number(tiempo) || 60,
       intentos: Number(intentos) || 1,
-      aprobacion: Number(aprobacion) || 60,
+      aprobacion: getEffectivePassingPercent(Number(aprobacion)),
       aleatorio: Boolean(aleatorio),
       mostrarNota: mostrarNota ?? true,
       creado: now(),
@@ -1521,13 +1521,13 @@ export default function MisExamenes({
                   <label className="text-[11px] font-bold text-slate-700 block mb-1">Aprobación (%)</label>
                   <input 
                     type="number" 
-                    min={1} 
+                    min={70} 
                     max={100}
                     value={aprobacion} 
                     onChange={e => setAprobacion(Number(e.target.value))}
                     className="w-full p-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-600 bg-white"
                   />
-                  <span className="text-[10px] text-slate-400">Min. aprobatorio</span>
+                  <span className="text-[10px] text-slate-400">Mín. 70% = 3.5 / 5.0</span>
                 </div>
               </div>
 

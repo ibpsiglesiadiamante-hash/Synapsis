@@ -14,7 +14,8 @@ import {
   sortExamsBySubjectAndSequence,
   resolveExamSubjectName,
   extractPartialSequenceNumber,
-  getStudentExamAttemptStatus
+  getStudentExamAttemptStatus,
+  isScoreApproved
 } from '../lib/db';
 
 interface MisExamenesTakeProps {
@@ -314,7 +315,7 @@ export default function MisExamenesTake({
 
                             {lastAttempt && (
                               <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${
-                                lastAttempt.aprobado 
+                                isScoreApproved(lastAttempt.puntaje, e.aprobacion)
                                   ? 'bg-emerald-50 border border-emerald-100 text-emerald-700' 
                                   : 'bg-rose-50 border border-rose-100 text-rose-700'
                               }`}>

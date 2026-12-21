@@ -4,7 +4,7 @@
  */
 
 import { Exam } from '../types';
-import { uid, now } from './db';
+import { uid, now, PASSING_SCORE_PERCENT, getEffectivePassingPercent } from './db';
 
 /**
  * Biblioteca canónica de citas bíblicas institucionales (IBPS) según la materia
@@ -189,7 +189,7 @@ export function createDefaultExamObject(params: DefaultExamParams): Exam {
     estado: 'borrador',
     tiempo: params.tiempo ?? 60,
     intentos: params.intentos ?? 1,
-    aprobacion: params.aprobacion ?? 60,
+    aprobacion: params.aprobacion !== undefined ? getEffectivePassingPercent(params.aprobacion) : PASSING_SCORE_PERCENT,
     aleatorio: false,
     mostrarNota: true,
     creado: now(),

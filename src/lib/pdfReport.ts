@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Exam, GradeRecord, Institution, Parcial, Subject, Submission, User } from '../types';
-import { fmtDate } from './db';
+import { fmtDate, isScoreApproved, isGrade5Approved } from './db';
 
 export interface StudentHistoryPDFParams {
   student: User;
@@ -170,7 +170,7 @@ export function generateStudentHistoryPDF({
       const ex = exams.find((e) => e.id === sub.examenId);
       const isPend = sub.estado === 'pendiente';
       const nota5 = ((Number(sub.puntaje) || 0) / 20).toFixed(2);
-      const statusText = isPend ? 'Pendiente' : sub.aprobado ? 'Aprobado' : 'Reprobado';
+      const statusText = isPend ? 'Pendiente' : isScoreApproved(sub.puntaje, ex?.aprobacion) ? 'Aprobado' : 'Reprobado';
       return [
         ex?.titulo || 'Evaluación',
         ex?.materia || '—',
@@ -254,7 +254,7 @@ export function generateStudentHistoryPDF({
         parc?.nombre || 'Parcial',
         breakdown,
         (Number(grade.nota) || 0).toFixed(2),
-        grade.aprobado ? 'Aprobado' : 'Reprobado',
+        isGrade5Approved(grade.nota) ? 'Aprobado' : 'Reprobado',
         grade.comentario?.trim() || fmtDate(grade.creado),
       ];
     });
