@@ -14,6 +14,7 @@ import { User, Exam, Parcial, Subject, Semester } from '../types';
 import { fmtDate, uid, now, cleanExamTitle, resolveExamSemester, SEMESTRES_OFICIALES, sortExamsBySubjectAndSequence, PASSING_SCORE_PERCENT, getEffectivePassingPercent } from '../lib/db';
 import { SearchableSelect, SelectOption } from './SearchableSelect';
 import { getDefaultExamTitle, getBibleVerseForSubject } from '../lib/examPresets';
+import { fetchExamsByParcialIdFromSupabase } from '../lib/supabase';
 
 interface MisExamenesProps {
   currentUser: User;
@@ -299,12 +300,33 @@ export default function MisExamenes({
     setIsModalOpen(true);
   };
 
-  const handleCreateExam = (e: React.FormEvent) => {
+  const handleCreateExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!materia.trim()) {
       toast('Debes seleccionar la materia o asignatura', 'error');
       return;
     }
+
+    // Evitar exámenes duplicados sobre el mismo corte parcial (verificación local + Supabase)
+    if (parcialId) {
+      const localExisting = exams.find(ex => ex.parcialId === parcialId);
+      if (localExisting) {
+        toast(`Este parcial ya tiene un examen vinculado ("${cleanExamTitle(localExisting.titulo)}"). Abriendo el existente para evitar duplicados.`, 'warning');
+        setIsModalOpen(false);
+        onOpenBuilder(localExisting.id);
+        return;
+      }
+      const remoteExistingList = await fetchExamsByParcialIdFromSupabase(parcialId);
+      if (remoteExistingList.length > 0) {
+        const remoteExisting = remoteExistingList[0];
+        onUpdateExams([...exams.filter(ex => ex.id !== remoteExisting.id), remoteExisting]);
+        toast(`Este parcial ya tiene un examen en la nube ("${cleanExamTitle(remoteExisting.titulo)}"). Abriendo el existente para evitar duplicados.`, 'warning');
+        setIsModalOpen(false);
+        onOpenBuilder(remoteExisting.id);
+        return;
+      }
+    }
+
     const resolvedTitle = title.trim() || getDefaultExamTitle(materia.trim());
     const resolvedSubtitulo = subtitulo.trim() || getBibleVerseForSubject(materia.trim());
 
@@ -377,13 +399,14 @@ export default function MisExamenes({
     const clonedExam: Exam = {
       ...JSON.parse(JSON.stringify(sourceExam)),
       id: newId,
+      parcialId: null,
       titulo: `${sourceExam.titulo} (Copia)`,
       estado: 'borrador',
       creado: now(),
       actualizado: now()
     };
     onUpdateExams([clonedExam, ...exams]);
-    toast(`Examen duplicado con éxito en su semestre: "${clonedExam.titulo}"`, 'success');
+    toast(`Copia creada en borrador sin vincular al mismo parcial: "${cleanExamTitle(clonedExam.titulo)}"`, 'success');
   };
 
   const handleExportAllExamsJson = () => {

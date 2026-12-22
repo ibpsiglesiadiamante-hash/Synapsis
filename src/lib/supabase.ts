@@ -560,6 +560,88 @@ export async function fetchExamsByIdsFromSupabase(examIds: string[]): Promise<Ex
   }
 }
 
+/**
+ * Checks Supabase directly for any non-deleted exams already linked to a given parcialId.
+ * Prevents stale browser caches from creating duplicate exams for the same parcial.
+ */
+export async function fetchExamsByParcialIdFromSupabase(parcialId: string): Promise<Exam[]> {
+  if (!parcialId || !parcialId.trim()) return [];
+  try {
+    const deletedIds = getDeletedIds();
+    const { data, error } = await supabase
+      .from('exams')
+      .select('*')
+      .eq('parcialId', parcialId.trim());
+
+    if (error) {
+      console.warn('fetchExamsByParcialIdFromSupabase warning:', error.message);
+      return [];
+    }
+    return ((data || []) as Exam[]).filter(e => e && e.id && !deletedIds.has(e.id));
+  } catch (err) {
+    console.warn('fetchExamsByParcialIdFromSupabase error:', err);
+    return [];
+  }
+}
+
+/**
+ * Checks Supabase directly for an existing non-deleted user matching email,
+ * normalized cedula (digits only), or exact normalized full name.
+ */
+export async function findExistingUserInSupabase(criteria: {
+  email?: string;
+  cedula?: string;
+  nombre?: string;
+  excludeId?: string;
+}): Promise<{ user: User; reason: 'email' | 'cedula' | 'nombre' } | null> {
+  const normText = (v?: string) =>
+    (v || '')
+      .toString()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const normDigits = (v?: string) => (v || '').toString().replace(/\D/g, '').trim();
+
+  const targetEmail = (criteria.email || '').trim().toLowerCase();
+  const targetCedula = normDigits(criteria.cedula);
+  const targetName = normText(criteria.nombre);
+
+  if (!targetEmail && targetCedula.length < 4 && targetName.length < 4) return null;
+
+  try {
+    const deletedIds = getDeletedIds();
+    const [{ data: users, error }, { data: remoteDeleted }] = await Promise.all([
+      fetchAllRowsFromTable<User>('users'),
+      fetchAllRowsFromTable<{ id: string }>('deleted_records'),
+    ]);
+    if (error || !Array.isArray(users)) return null;
+
+    const remoteDeletedIds = new Set<string>(deletedIds);
+    (remoteDeleted || []).forEach(r => { if (r?.id) remoteDeletedIds.add(r.id); });
+
+    for (const u of users) {
+      if (!u || !u.id || remoteDeletedIds.has(u.id)) continue;
+      if (criteria.excludeId && u.id === criteria.excludeId) continue;
+
+      if (targetEmail && (u.email || '').trim().toLowerCase() === targetEmail) {
+        return { user: u, reason: 'email' };
+      }
+      if (targetCedula.length >= 4 && normDigits(u.cedula) === targetCedula) {
+        return { user: u, reason: 'cedula' };
+      }
+      if (targetName.length >= 4 && normText(u.nombre) === targetName) {
+        return { user: u, reason: 'nombre' };
+      }
+    }
+    return null;
+  } catch (err) {
+    console.warn('findExistingUserInSupabase error:', err);
+    return null;
+  }
+}
+
 // Local diff cache to prevent redundant Supabase writes on unchanged records
 const supabaseSyncCache = new Map<string, string>();
 let syncCacheInitialized = false;

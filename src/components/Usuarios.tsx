@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { UserPlus, Trash2, Edit2, ChevronLeft, ChevronRight, Search, KeyRound, Eye, EyeOff, BookOpen } from 'lucide-react';
 import { User, Subject, Semester } from '../types';
 import { uid, now, fmtDate, avatarColor, avatarLetter } from '../lib/db';
-import { saveDocToSupabase } from '../lib/supabase';
+import { saveDocToSupabase, registerDeletedIdInSupabase, findExistingUserInSupabase } from '../lib/supabase';
 
 interface UsuariosProps {
   currentUser: User;
@@ -140,8 +140,18 @@ Enlace: ${window.location.origin}`;
       }
     } else {
       // Creation Mode
-      if (users.some(u => u.email.toLowerCase() === email.trim().toLowerCase())) {
+      const normName = (v?: string) => (v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+      if (users.some(u => (u.email || '').trim().toLowerCase() === email.trim().toLowerCase())) {
         toast('Este correo electrónico ya se encuentra registrado', 'error');
+        return;
+      }
+      if (users.some(u => normName(u.nombre) === normName(nombre))) {
+        toast('Ya existe un usuario con este mismo nombre completo. Edita el existente en lugar de duplicarlo.', 'error');
+        return;
+      }
+      const remoteDup = await findExistingUserInSupabase({ email: email.trim(), nombre: nombre.trim() });
+      if (remoteDup) {
+        toast(`Ya existe un usuario en la nube con el mismo ${remoteDup.reason}: "${remoteDup.user.nombre}".`, 'error');
         return;
       }
 
@@ -190,14 +200,19 @@ Enlace: ${window.location.origin}`;
     setIsModalOpen(false);
   };
 
-  const handleDeleteUser = (id: string) => {
+  const handleDeleteUser = async (id: string) => {
     if (id === currentUser.id) {
       toast('No puedes eliminar tu propia cuenta activa', 'error');
       return;
     }
     const nextUsers = users.filter(u => u.id !== id);
     onUpdateUsers(nextUsers);
-    toast('Usuario eliminado del sistema correctamente', 'success');
+    try {
+      await registerDeletedIdInSupabase(id, 'users');
+      toast('Usuario eliminado de forma permanente en la nube', 'success');
+    } catch {
+      toast('Usuario eliminado localmente, pero no se pudo confirmar el borrado en la nube.', 'warning');
+    }
   };
 
   return (

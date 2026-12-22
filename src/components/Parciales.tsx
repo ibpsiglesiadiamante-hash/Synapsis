@@ -8,7 +8,7 @@ import { Milestone, Plus, Trash2, Edit2, Calendar, Target, Award, ChevronLeft, C
 import { Parcial, Semester, Subject, User, Exam, Submission } from '../types';
 import { uid, now, fmtDate, normalizeParcialPeriod, PASSING_SCORE_PERCENT, resolveParcialSubject } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
-import { saveDocToSupabase, deleteDocFromSupabase } from '../lib/supabase';
+import { saveDocToSupabase, deleteDocFromSupabase, fetchExamsByParcialIdFromSupabase } from '../lib/supabase';
 import { createDefaultExamObject } from '../lib/examPresets';
 
 interface ParcialesProps {
@@ -210,7 +210,7 @@ export default function Parciales({
     toast('Corte o parcial eliminado correctamente', 'success');
   };
 
-  const handleCreateOrOpenExamForParcial = (p: Parcial) => {
+  const handleCreateOrOpenExamForParcial = async (p: Parcial) => {
     if (!onOpenBuilder) return;
     const linkedExams = (exams || []).filter(e => e.parcialId === p.id);
     if (linkedExams.length > 0) {
@@ -220,6 +220,19 @@ export default function Parciales({
     }
 
     if (!onUpdateExams) return;
+    const remoteLinked = await fetchExamsByParcialIdFromSupabase(p.id);
+    if (remoteLinked.length > 0) {
+      const existingRemote = remoteLinked[0];
+      const mergedExams = [
+        ...(exams || []).filter(e => e.id !== existingRemote.id),
+        existingRemote
+      ];
+      onUpdateExams(mergedExams);
+      toast(`Este parcial ya tenía un examen en la nube. Abriendo el examen existente...`, 'info');
+      onOpenBuilder(existingRemote.id);
+      return;
+    }
+
     const sub = subjects.find(s => s.id === p.asignatura);
     const sem = semesters.find(s => s.id === p.semestre);
     const newExam = createDefaultExamObject({

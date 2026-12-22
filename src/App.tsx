@@ -67,6 +67,7 @@ import {
   deduplicateStudents,
   getRecycleBin,
   saveRecycleBin,
+  getDeletedIds,
   markAsDeleted,
   unmarkAsDeleted,
   getPendingSubmissionIds,
@@ -81,6 +82,7 @@ import {
   fetchFullStateFromSupabase,
   fetchSubmissionsForExamAndUsers,
   fetchExamsByIdsFromSupabase,
+  findExistingUserInSupabase,
   fetchUserByCredentials,
   pushAllStateToSupabase,
   syncStateToSupabase,
@@ -682,13 +684,29 @@ export default function App() {
   const handleRestoreBackup = async () => {
     try {
       setIsSyncingCloud(true);
-      showToast('Restaurando copia de seguridad y sincronizando con Supabase...', 'info');
-      const restored = restoreBackupState();
+      showToast('Restaurando copia de seguridad (respetando eliminaciones previas)...', 'info');
+      const deletedIds = getDeletedIds();
+      const rawRestored = restoreBackupState();
+      const filterAlive = <T extends { id?: string }>(list?: T[]) =>
+        (list || []).filter(item => item && item.id && !deletedIds.has(item.id));
+      const restored: AppState = {
+        ...rawRestored,
+        users: filterAlive(rawRestored.users),
+        subjects: filterAlive(rawRestored.subjects),
+        semesters: filterAlive(rawRestored.semesters),
+        parciales: filterAlive(rawRestored.parciales),
+        exams: filterAlive(rawRestored.exams),
+        submissions: filterAlive(rawRestored.submissions),
+        gradeRecords: filterAlive(rawRestored.gradeRecords),
+        institutions: filterAlive(rawRestored.institutions),
+        assignments: filterAlive(rawRestored.assignments),
+        assignmentSubmissions: filterAlive(rawRestored.assignmentSubmissions),
+      };
       setDb(restored);
       saveState(restored);
       initializeSyncCache(restored);
       await pushAllStateToSupabase(restored).catch(() => {});
-      showToast('¡Copia de seguridad restaurada y sincronizada en Supabase exitosamente!', 'success');
+      showToast('¡Copia de seguridad restaurada y sincronizada en Supabase sin revivir eliminados!', 'success');
     } catch (err) {
       console.error('Failed to restore backup and sync', err);
       showToast('Error al restaurar copia de seguridad', 'error');
@@ -940,15 +958,22 @@ export default function App() {
       return;
     }
 
-    // Check if user already exists with this email or cedula
+    const normText = (v?: string) => (v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+    const normDigits = (v?: string) => (v || '').replace(/\D/g, '').trim();
+    const targetEmail = regEmail.trim().toLowerCase();
+    const targetCedulaDigits = normDigits(regCedula);
+    const targetNameNorm = normText(regNombre);
+
+    // Check local cache first (email, normalized cedula digits, or exact normalized name)
     const existing = db.users.find(u => {
-      const eMatch = u.email && u.email.trim().toLowerCase() === regEmail.trim().toLowerCase();
-      const cMatch = regCedula.trim() && u.cedula && u.cedula.trim() === regCedula.trim();
-      return eMatch || cMatch;
+      const eMatch = u.email && u.email.trim().toLowerCase() === targetEmail;
+      const cMatch = targetCedulaDigits.length >= 4 && u.cedula && normDigits(u.cedula) === targetCedulaDigits;
+      const nMatch = targetNameNorm.length >= 4 && u.nombre && normText(u.nombre) === targetNameNorm;
+      return eMatch || cMatch || nMatch;
     });
 
     if (existing) {
-      showToast('Ya existe un estudiante registrado con este correo o documento. Inicia sesión directamente.', 'error');
+      showToast('Ya existe un estudiante registrado con este correo, documento o nombre. Inicia sesión directamente.', 'error');
       setLoginEmail(existing.email || regEmail);
       setLoginTab('login');
       return;
@@ -956,6 +981,20 @@ export default function App() {
 
     setIsRegistering(true);
     try {
+      // Check live Supabase before creating account to prevent duplicates across devices/stale caches
+      const remoteDup = await findExistingUserInSupabase({
+        email: targetEmail,
+        cedula: regCedula.trim(),
+        nombre: regNombre.trim(),
+      });
+      if (remoteDup) {
+        const label = remoteDup.reason === 'email' ? 'correo' : remoteDup.reason === 'cedula' ? 'documento' : 'nombre completo';
+        showToast(`Ya existe un usuario en el portal con este mismo ${label} (${remoteDup.user.email}). Inicia sesión directamente.`, 'error');
+        setLoginEmail(remoteDup.user.email || regEmail);
+        setLoginTab('login');
+        return;
+      }
+
       const newStudentCode = generateStudentCode();
       const newStudent: User = {
         id: uid(),
@@ -1437,7 +1476,7 @@ export default function App() {
     showToast(`Se depuraron ${duplicateIds.length} parciales duplicados vacíos (se conservaron intactos todos los parciales con evaluaciones de estudiantes).`, 'success');
   };
 
-  const handleSendToRecycle = (
+  const handleSendToRecycle = async (
     tipo: RecycleItem['tipo'],
     item: any,
     titulo: string,
@@ -1461,33 +1500,50 @@ export default function App() {
     saveRecycleBin(nextRecycle);
     markAsDeleted(item.id);
 
+    const tableByTipo: Partial<Record<RecycleItem['tipo'], string>> = {
+      estudiante: 'users',
+      parcial: 'parciales',
+      examen: 'exams',
+      materia: 'subjects',
+      semestre: 'semesters',
+      trabajo: 'assignments',
+      institucion: 'institutions',
+    };
+    const targetTable = tableByTipo[tipo];
+
     let nextDb = { ...currentDbRef.current, recycleBin: nextRecycle };
     if (tipo === 'estudiante') {
       nextDb.users = (nextDb.users || []).filter(u => u.id !== item.id);
-      deleteDocFromSupabase('users', item.id).catch(() => {});
-      markDeletedInSupabase(item.id, 'users').catch(() => {});
     } else if (tipo === 'parcial') {
       nextDb.parciales = (nextDb.parciales || []).filter(p => p.id !== item.id);
-      deleteDocFromSupabase('parciales', item.id).catch(() => {});
-      markDeletedInSupabase(item.id, 'parciales').catch(() => {});
     } else if (tipo === 'examen') {
       nextDb.exams = (nextDb.exams || []).filter(e => e.id !== item.id);
-      deleteDocFromSupabase('exams', item.id).catch(() => {});
-      markDeletedInSupabase(item.id, 'exams').catch(() => {});
     } else if (tipo === 'materia') {
       nextDb.subjects = (nextDb.subjects || []).filter(s => s.id !== item.id);
-      deleteDocFromSupabase('subjects', item.id).catch(() => {});
-      markDeletedInSupabase(item.id, 'subjects').catch(() => {});
     } else if (tipo === 'semestre') {
       nextDb.semesters = (nextDb.semesters || []).filter(s => s.id !== item.id);
-      deleteDocFromSupabase('semesters', item.id).catch(() => {});
-      markDeletedInSupabase(item.id, 'semesters').catch(() => {});
+    } else if (tipo === 'trabajo') {
+      nextDb.assignments = (nextDb.assignments || []).filter(a => a.id !== item.id);
+    } else if (tipo === 'institucion') {
+      nextDb.institutions = (nextDb.institutions || []).filter(i => i.id !== item.id);
     }
 
     currentDbRef.current = nextDb;
     saveState(nextDb);
     setDb(nextDb);
-    showToast(`"${titulo}" fue enviado a la Papelera de Reciclaje`, 'success');
+
+    if (targetTable) {
+      // Confirmar primero el registro en deleted_records y luego el borrado en la tabla remota
+      await markDeletedInSupabase(item.id, targetTable).catch(() => {});
+      const delRes = await deleteDocFromSupabase(targetTable, item.id).catch(() => ({ success: false }));
+      if (delRes && delRes.success) {
+        showToast(`"${titulo}" fue enviado a la Papelera de Reciclaje y eliminado en la nube`, 'success');
+      } else {
+        showToast(`"${titulo}" se envió a la Papelera local, pero no se pudo confirmar su borrado en Supabase. Reintenta sincronizar.`, 'warning');
+      }
+    } else {
+      showToast(`"${titulo}" fue enviado a la Papelera de Reciclaje`, 'success');
+    }
   };
 
   const handleRestoreFromRecycle = (item: RecycleItem) => {

@@ -238,21 +238,6 @@
     },
     {
       "asignaturas": [
-        "1a07f7e04bd_8cea04b1"
-      ],
-      "pass": "1010217753",
-      "creado": "2026-09-17T22:22:33.198Z",
-      "email": "nelsonquinte1994@gmail.com",
-      "codigo": "7VUJ",
-      "id": "mu63hxwu7kmy3",
-      "cedula": "1010217753",
-      "nombre": "NELSON",
-      "semestre": "mu5smr56ua268",
-      "rol": "estudiante",
-      "celular": "3116542133"
-    },
-    {
-      "asignaturas": [
         "1a07ed96600_e4b34393"
       ],
       "pass": "2315",
@@ -267,127 +252,6 @@
       "celular": "3225182957"
     },
     {
-      "creado": "2026-09-08T05:13:14.816Z",
-      "rol": "estudiante",
-      "nombre": "EMERSON PAZ CASTILLO",
-      "id": "1a07f6f4940_26a82d37",
-      "email": "emersonpazhd@gmail.com",
-      "pass": "123456"
-    },
-    {
-      "pass": "123456",
-      "rol": "estudiante",
-      "email": "paola.andrea.taborda.carabali.2263@instituto.edu.co",
-      "creado": "2026-09-08T05:13:56.704Z",
-      "id": "1a07f6fece0_ba7da4a0",
-      "nombre": "PAOLA ANDREA TABORDA CARABALI"
-    },
-    {
-      "creado": "2026-09-08T05:14:26.415Z",
-      "rol": "estudiante",
-      "nombre": "STHER JULIA LOPEZ TORO",
-      "id": "1a07f7060ef_ef5adfcf",
-      "email": "Juliop7@Hotmail.Com",
-      "pass": "123456"
-    },
-    {
-      "nombre": "OSCAR RICARDO OBANDO PALACIO",
-      "creado": "2026-09-08T05:15:51.150Z",
-      "id": "1a07f71abee_04e626cf",
-      "email": "oscar.ricardo.obando.palacio.9288@instituto.edu.co",
-      "rol": "estudiante",
-      "pass": "123456"
-    },
-    {
-      "email": "Fidemasa0287@GMail.Com",
-      "rol": "estudiante",
-      "id": "1a07f721a56_1d60dad9",
-      "pass": "123456",
-      "nombre": "ANGEL URIEL VALENCIA VALENCIA",
-      "creado": "2026-09-08T05:16:19.414Z"
-    },
-    {
-      "pass": "123456",
-      "email": "Joham0710@Gmail.Com",
-      "id": "1a07f72f73e_05b99fba",
-      "nombre": "KEILA MINOTA",
-      "rol": "estudiante",
-      "creado": "2026-09-08T05:17:15.966Z"
-    },
-    {
-      "pass": "123456",
-      "nombre": "Alba Iria Cedeño Leon",
-      "email": "Albairia.Cedeno@Hotmail.Com",
-      "creado": "2026-09-08T05:17:42.990Z",
-      "id": "1a07f7360ce_12de27b3",
-      "rol": "estudiante"
-    },
-    {
-      "id": "1a07f73c6d5_ea707669",
-      "creado": "2026-09-08T05:18:09.109Z",
-      "rol": "estudiante",
-      "pass": "123456",
-      "nombre": "SABINA VALLECILLA V",
-      "email": "Sabinavalleci@Gmail.Com"
-    },
-    {
-      "creado": "2026-09-08T05:18:36.564Z",
-      "nombre": "Alexander Orozco",
-      "id": "1a07f743214_f1bc28ab",
-      "rol": "estudiante",
-      "pass": "123456",
-      "email": "alexander.orozco.7443@instituto.edu.co"
-    },
-    {
-      "email": "jennifer.canaveral.6612@instituto.edu.co",
-      "rol": "estudiante",
-      "nombre": "Jennifer Canaveral",
-      "creado": "2026-09-08T05:18:58.028Z",
-      "pass": "123456",
-      "id": "1a07f7485ec_db276335"
-    },
-    {
-      "nombre": "JOSE URIEL MORALES GARCIA",
-      "rol": "estudiante",
-      "email": "Moralesu092@Gamil.Com",
-      "creado": "2026-09-08T05:19:28.948Z",
-      "id": "1a07f74feb4_8b626562",
-      "pass": "123456"
-    },
-    {
-      "creado": "2026-09-08T05:19:53.420Z",
-      "pass": "123456",
-      "nombre": "BYRON ALEXANDER QUINTERO LOPEZ",
-      "id": "1a07f755e4c_4b129df3",
-      "email": "byron.alexander.quintero.lopez.9504@instituto.edu.co",
-      "rol": "estudiante"
-    },
-    {
-      "pass": "123456",
-      "email": "Andersonfcc@Gmail.Com",
-      "nombre": "Anderson Francisco Cabezas Cortes",
-      "id": "1a07f76893b_18dd4805",
-      "creado": "2026-09-08T05:21:09.947Z",
-      "rol": "estudiante"
-    },
-    {
-      "id": "1a07f778382_3d35c3d9",
-      "email": "adrisaac1982@gmail.com",
-      "nombre": "Adriana Diaz",
-      "rol": "estudiante",
-      "pass": "123456",
-      "creado": "2026-09-08T05:22:14.018Z"
-    },
-    {
-      "pass": "est9110",
-      "rol": "estudiante",
-      "email": "Jeniffer.1986garcia@gmail.com",
-      "creado": "2026-06-12T03:34:35.822Z",
-      "celular": "3128604871",
-      "nombre": "JENIFFER GARCIA",
-      "id": "mqadhr1qwqy4d"
-    },
-    {
       "cedula": "1082643237",
       "celular": "3108348025",
       "creado": "2026-06-12T05:01:03.108Z",
@@ -396,25 +260,6 @@
       "rol": "estudiante",
       "id": "mqagkxl0sror4",
       "email": "emersonpazhd@gmail.com"
-    },
-    {
-      "cedula": "1130647060",
-      "email": "paola.andrea.taborda.carabali.2263@instituto.edu.co",
-      "rol": "estudiante",
-      "nombre": "PAOLA ANDREA TABORDA CARABALI",
-      "pass": "est1874",
-      "creado": "2026-06-12T05:03:04.566Z",
-      "id": "mqagnjau3odb2"
-    },
-    {
-      "id": "mqagos5j28lkv",
-      "celular": "3234771574",
-      "rol": "estudiante",
-      "nombre": "STHER JULIA LOPEZ TORO",
-      "creado": "2026-06-12T05:04:02.695Z",
-      "email": "Juliop7@Hotmail.Com",
-      "cedula": "66832535",
-      "pass": "est8490"
     },
     {
       "rol": "estudiante",
@@ -510,33 +355,6 @@
       "celular": "3225182957"
     },
     {
-      "celular": "3024668117",
-      "creado": "2026-06-12T05:21:55.409Z",
-      "nombre": "LIZETH BUSTOS ROJAS",
-      "id": "mqahbrv58lipa",
-      "rol": "estudiante",
-      "pass": "est4524",
-      "email": "lizeth.bustos.rojas.4976@instituto.edu.co"
-    },
-    {
-      "rol": "estudiante",
-      "nombre": "Anderson Francisco Cabezas Cortes",
-      "id": "mqahe22xas670",
-      "email": "Andersonfcc@Gmail.Com",
-      "creado": "2026-06-12T05:23:41.961Z",
-      "celular": "3186874248",
-      "pass": "est5289"
-    },
-    {
-      "creado": "2026-06-12T05:29:55.013Z",
-      "rol": "estudiante",
-      "nombre": "Adriana Diaz",
-      "id": "mqahm1xh1zs36",
-      "celular": "3028322963",
-      "email": "adrisaac1982@gmail.com",
-      "pass": "est5232"
-    },
-    {
       "nombre": "JULIETH ANDREA CAICEDO",
       "email": "yuliedcaicedo41@gmail.com",
       "celular": "3177533538",
@@ -601,22 +419,6 @@
       "nombre": "MONICA MUÑOZ",
       "semestre": "1a07f7bbeff_1c4eba4c",
       "creado": "2026-09-18T01:13:41.137Z"
-    },
-    {
-      "id": "muecvgv0",
-      "nombre": "DORA INES LOPEZ SANTA",
-      "cedula": "3683714",
-      "celular": "3103811504",
-      "telefono": "3103811504",
-      "codigo": "MUECVGV0",
-      "email": "doraineslopezsanta061@gmail.com",
-      "pass": "3683714",
-      "rol": "estudiante",
-      "semestre": "mu5sqf5uuaacj",
-      "asignaturas": [
-        "1a07edb096f_a6d48429"
-      ],
-      "creado": "2026-09-18T12:00:00.000Z"
     }
   ]
 }

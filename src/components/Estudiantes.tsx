@@ -22,9 +22,10 @@ import {
   areSemestersEquivalent,
   getUserAssignedSubjects,
   isBlankSemesterValue,
-  normalizeString
+  normalizeString,
+  getDeletedIds
 } from '../lib/db';
-import { saveDocToSupabase, deleteDocFromSupabase, uploadUsersBatchToSupabase } from '../lib/supabase';
+import { saveDocToSupabase, deleteDocFromSupabase, uploadUsersBatchToSupabase, registerDeletedIdInSupabase, findExistingUserInSupabase } from '../lib/supabase';
 
 interface EstudiantesProps {
   currentUser?: User;
@@ -562,36 +563,35 @@ Enlace del portal: ${window.location.origin}`;
     setCodigo(newCode);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nombre.trim()) {
       toast('Suministra el nombre del estudiante', 'error');
       return;
     }
 
+    const normText = (v?: string) => (v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+    const normDigits = (v?: string) => (v || '').replace(/\D/g, '').trim();
+    const targetNameNorm = normText(nombre);
+    const targetCedulaNorm = normDigits(cedula);
+    const typedEmail = email.trim().toLowerCase();
+
     const nextUsers = [...users];
-
-    // Determine final email
-    let finalEmail = email.trim();
-    if (!finalEmail) {
-      const cleanName = nombre.trim().toLowerCase()
-        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9]/g, ".");
-      const slug = cleanName.split('.').filter(Boolean).join('.');
-      const randomNum = Math.floor(1000 + Math.random() * 9000);
-      finalEmail = `${slug || 'estudiante'}.${randomNum}@instituto.edu.co`;
-    }
-
     const finalCode = (codigo.trim() || generateStudentCode(users)).toUpperCase();
 
     if (editingId) {
       const idx = nextUsers.findIndex(u => u.id === editingId);
       if (idx > -1) {
-        if (users.some(u => u.id !== editingId && u.email.toLowerCase() === finalEmail.toLowerCase())) {
+        if (typedEmail && users.some(u => u.id !== editingId && (u.email || '').trim().toLowerCase() === typedEmail)) {
           toast('Este correo de estudiante ya se encuentra en uso', 'error');
           return;
         }
+        if (targetCedulaNorm.length >= 4 && users.some(u => u.id !== editingId && normDigits(u.cedula) === targetCedulaNorm)) {
+          toast('Esta cédula/documento ya pertenece a otro estudiante', 'error');
+          return;
+        }
 
+        const finalEmail = typedEmail || nextUsers[idx].email;
         const updatedUser: User = {
           ...nextUsers[idx],
           nombre: nombre.trim(),
@@ -610,9 +610,37 @@ Enlace del portal: ${window.location.origin}`;
         toast(`Ficha de ${updatedUser.nombre} actualizada y sincronizada en Supabase`, 'success');
       }
     } else {
-      if (users.some(u => u.email.toLowerCase() === finalEmail.toLowerCase())) {
-        toast('El correo generado o ingresado ya está en uso', 'error');
+      // Validación estricta antes de generar correo aleatorio o crear registro
+      if (typedEmail && users.some(u => (u.email || '').trim().toLowerCase() === typedEmail)) {
+        toast('Ya existe un estudiante registrado con ese correo electrónico', 'error');
         return;
+      }
+      if (targetCedulaNorm.length >= 4 && users.some(u => normDigits(u.cedula) === targetCedulaNorm)) {
+        toast('Ya existe un estudiante registrado con ese número de cédula/documento', 'error');
+        return;
+      }
+      if (users.some(u => normText(u.nombre) === targetNameNorm)) {
+        toast('Ya existe un estudiante con este mismo nombre completo. Edita su ficha en lugar de duplicarlo.', 'error');
+        return;
+      }
+
+      const remoteDup = await findExistingUserInSupabase({
+        email: typedEmail || undefined,
+        cedula: cedula.trim() || undefined,
+        nombre: nombre.trim()
+      });
+      if (remoteDup) {
+        const label = remoteDup.reason === 'email' ? 'correo' : remoteDup.reason === 'cedula' ? 'documento/cédula' : 'nombre completo';
+        toast(`Ya existe en la nube un usuario con el mismo ${label}: "${remoteDup.user.nombre}".`, 'error');
+        return;
+      }
+
+      let finalEmail = typedEmail;
+      if (!finalEmail) {
+        const cleanName = targetNameNorm.replace(/[^a-z0-9]/g, '.');
+        const slug = cleanName.split('.').filter(Boolean).join('.');
+        const randomNum = Math.floor(1000 + Math.random() * 9000);
+        finalEmail = `${slug || 'estudiante'}.${randomNum}@instituto.edu.co`;
       }
 
       const newSt: User = {
@@ -644,7 +672,7 @@ Enlace del portal: ${window.location.origin}`;
       onSendToRecycle(student);
       return;
     }
-    deleteDocFromSupabase('users', id).catch(() => {});
+    registerDeletedIdInSupabase(id, 'users').catch(() => {});
     const nextUsers = users.filter(u => u.id !== id);
     onUpdateUsers(nextUsers);
     toast('Estudiante desvinculado del sistema correctamente', 'success');
@@ -664,26 +692,42 @@ Enlace del portal: ${window.location.origin}`;
       return;
     }
 
+    const normText = (v?: string) => (v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+    const normDigits = (v?: string) => (v || '').replace(/\D/g, '').trim();
+
     const newUsersList: User[] = [];
     let addedCount = 0;
-    const existingEmails = new Set(users.map(u => u.email.toLowerCase()));
+    let skippedCount = 0;
+    const existingEmails = new Set(users.map(u => (u.email || '').trim().toLowerCase()).filter(Boolean));
+    const existingCedulas = new Set(users.map(u => normDigits(u.cedula)).filter(c => c.length >= 4));
+    const existingNames = new Set(users.map(u => normText(u.nombre)).filter(Boolean));
 
     lines.forEach((line) => {
       const parts = line.split(/[,;\t|]+/).map(p => p.trim());
       const studentName = parts[0];
       if (!studentName || studentName.length < 2) return;
 
-      let customEmail = parts[1] || '';
-      let customCedula = parts[2] || '';
-      let customCelular = parts[3] || '';
+      const customEmail = (parts[1] || '').trim().toLowerCase();
+      const customCedula = (parts[2] || '').trim();
+      const customCelular = (parts[3] || '').trim();
+      const nameNorm = normText(studentName);
+      const cedulaNorm = normDigits(customCedula);
 
-      const cleanName = studentName.toLowerCase()
-        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9]/g, ".");
+      // Omitir duplicados reales en lugar de inventar correos aleatorios
+      if (
+        (customEmail && existingEmails.has(customEmail)) ||
+        (cedulaNorm.length >= 4 && existingCedulas.has(cedulaNorm)) ||
+        existingNames.has(nameNorm)
+      ) {
+        skippedCount++;
+        return;
+      }
+
+      const cleanName = nameNorm.replace(/[^a-z0-9]/g, '.');
       const slug = cleanName.split('.').filter(Boolean).join('.');
-      
-      let finalEmail = customEmail ? customEmail.toLowerCase() : '';
-      if (!finalEmail || existingEmails.has(finalEmail)) {
+
+      let finalEmail = customEmail;
+      if (!finalEmail) {
         let rand = Math.floor(1000 + Math.random() * 9000);
         finalEmail = `${slug || 'estudiante'}.${rand}@instituto.edu.co`;
         while (existingEmails.has(finalEmail)) {
@@ -692,6 +736,8 @@ Enlace del portal: ${window.location.origin}`;
         }
       }
       existingEmails.add(finalEmail);
+      if (cedulaNorm.length >= 4) existingCedulas.add(cedulaNorm);
+      existingNames.add(nameNorm);
 
       const automaticCode = generateStudentCode([...users, ...newUsersList]);
 
@@ -703,8 +749,9 @@ Enlace del portal: ${window.location.origin}`;
         codigo: automaticCode,
         rol: 'estudiante',
         creado: now(),
-        cedula: customCedula ? customCedula.trim() : undefined,
-        celular: customCelular ? customCelular.trim() : undefined,
+        actualizado: now(),
+        cedula: customCedula || undefined,
+        celular: customCelular || undefined,
       };
 
       saveDocToSupabase('users', newSt).catch(() => {});
@@ -714,9 +761,12 @@ Enlace del portal: ${window.location.origin}`;
 
     if (addedCount > 0) {
       onUpdateUsers([...users, ...newUsersList]);
-      toast(`¡Éxito! Se matricularon ${addedCount} estudiantes correctamente.`, 'success');
+      const skipMsg = skippedCount > 0 ? ` (${skippedCount} omitidos por estar ya registrados)` : '';
+      toast(`¡Éxito! Se matricularon ${addedCount} estudiantes correctamente${skipMsg}.`, 'success');
       setIsBatchModalOpen(false);
       setBatchRawText('');
+    } else if (skippedCount > 0) {
+      toast(`Todos los registros (${skippedCount}) ya existían en el sistema; no se crearon duplicados.`, 'info');
     } else {
       toast('No se pudieron agregar estudiantes. Revisa el formato de entrada.', 'warning');
     }
@@ -778,26 +828,14 @@ Enlace del portal: ${window.location.origin}`;
 
   const [isSyncingSupabase, setIsSyncingSupabase] = useState(false);
 
-  // Sync all students to Supabase
+  // Sync active students to Supabase (NEVER re-inject backupAppState.users to avoid resurrecting deleted/duplicate records)
   const handleSyncAllStudents = async () => {
     try {
       setIsSyncingSupabase(true);
-      const defaultUsers = (backupAppState.users || []) as User[];
-      const userMap = new Map<string, User>();
-      defaultUsers.forEach(u => userMap.set(u.id, u));
-      users.forEach(u => {
-        if (!u || !u.id) return;
-        const existing = userMap.get(u.id);
-        if (existing) {
-          userMap.set(u.id, { ...existing, ...u });
-        } else {
-          userMap.set(u.id, u);
-        }
-      });
-      const mergedList = Array.from(userMap.values());
-      onUpdateUsers(mergedList);
-      await uploadUsersBatchToSupabase(mergedList);
-      toast(`¡Se sincronizaron exitosamente los ${mergedList.filter(u => u.rol === 'estudiante').length} estudiantes en Supabase!`, 'success');
+      const deletedIds = getDeletedIds();
+      const activeUsers = (users || []).filter(u => u && u.id && !deletedIds.has(u.id));
+      const syncedCount = await uploadUsersBatchToSupabase(activeUsers);
+      toast(`¡Se sincronizaron ${syncedCount} usuarios activos en Supabase sin reintroducir duplicados!`, 'success');
     } catch (e) {
       console.error(e);
       toast('Error al sincronizar estudiantes con Supabase', 'error');
