@@ -1410,7 +1410,7 @@ export default function Resultados({
                     <AlertCircle className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
                     <div className="text-xs">
                       <p className="font-bold text-blue-950 mb-0.5">
-                        {activeOrphanStatus.hasOutOfRangeAnswers
+                        {activeOrphanStatus.hasOutOfRangeAnswers || activeOrphanStatus.hasOrphans
                           ? 'Aviso de Revisión de Respuestas'
                           : 'Aviso de Modificación Posterior del Examen'}
                       </p>

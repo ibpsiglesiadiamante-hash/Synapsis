@@ -359,10 +359,11 @@ export function isAnswerOutOfRange(q: Question, ans: any): boolean {
  * 
  * Bloqueo Duro (Hard Block):
  * - Examen sin preguntas.
- * - Respuestas con IDs no existentes en el examen.
+ * - Todas las respuestas son huérfanas (ninguna coincide con las preguntas del examen actual).
  * - Entregas históricas consolidadas sin desglose de respuestas pero con nota previa.
  * 
  * Advertencia de Riesgo (Soft Warning — permite calificar texto libre y guardar):
+ * - Respuestas parciales de preguntas eliminadas posteriormente (se conservan intactas en el historial).
  * - Respuestas objetivas con índices u opciones fuera del rango válido actual (p. ej. tras editar opciones).
  * - Examen actualizado después de la entrega (exam.actualizado > sub.fecha) con estructura compatible.
  */
@@ -378,8 +379,10 @@ export function evaluateSubmissionIntegrity(
     ? sub.respuestas
     : {};
   const answerKeys = Object.keys(studentAnswers);
+  const matchedKeys = answerKeys.filter(k => examQuestionIds.includes(k));
   const orphanKeys = answerKeys.filter(k => !examQuestionIds.includes(k));
   const hasOrphans = orphanKeys.length > 0;
+  const hasOnlyOrphans = answerKeys.length > 0 && matchedKeys.length === 0;
 
   // Entrega histórica consolidada sin respuestas detalladas
   const isMissingAnswersWithGrade = answerKeys.length === 0 && 
@@ -403,14 +406,14 @@ export function evaluateSubmissionIntegrity(
   const hasOutOfRangeAnswers = outOfRangeDetails.length > 0;
 
   // Bloqueo duro únicamente ante incompatibilidad estructural grave
-  // (no bloquear la calificación manual de preguntas de texto libre por 1 opción objetiva fuera de rango)
-  const isBlocked = isExamEmpty || hasOrphans || isMissingAnswersWithGrade;
+  // (si la mayoría/algunas preguntas coinciden, no bloquear la calificación manual de texto libre)
+  const isBlocked = isExamEmpty || hasOnlyOrphans || isMissingAnswersWithGrade;
   let reason: string | undefined = undefined;
 
   if (isExamEmpty) {
     reason = 'El examen actual no tiene preguntas registradas en el sistema.';
-  } else if (hasOrphans) {
-    reason = `La entrega contiene ${orphanKeys.length} respuesta(s) huérfana(s) no vinculadas a las preguntas del examen actual.`;
+  } else if (hasOnlyOrphans) {
+    reason = `Ninguna de las ${orphanKeys.length} respuesta(s) registrada(s) coincide con las preguntas del examen actual. Se bloquea el recálculo para proteger la calificación histórica.`;
   } else if (isMissingAnswersWithGrade) {
     reason = `Esta entrega cuenta con una calificación histórica (${sub?.puntaje}%), pero no registra respuestas individuales desglosadas. Se bloquea el recálculo para impedir que sea sobrescrita a 0%.`;
   }
@@ -418,6 +421,12 @@ export function evaluateSubmissionIntegrity(
   // Advertencias no bloqueantes: permiten calificar preguntas abiertas y guardar
   let isWarning = false;
   const warningParts: string[] = [];
+  if (!isBlocked && hasOrphans) {
+    isWarning = true;
+    warningParts.push(
+      `Se detectó ${orphanKeys.length} respuesta(s) de pregunta(s) eliminada(s) del examen tras la entrega. Esas respuestas se conservan intactas en el historial y puedes calificar normalmente las preguntas abiertas vigentes (el puntaje se calculará sobre las preguntas actuales del examen).`
+    );
+  }
   if (!isBlocked && hasOutOfRangeAnswers) {
     isWarning = true;
     warningParts.push(
