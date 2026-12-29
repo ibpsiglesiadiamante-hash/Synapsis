@@ -2078,6 +2078,7 @@ export default function App() {
             users={db.users}
             subjects={db.subjects}
             parciales={db.parciales}
+            semesters={db.semesters}
             onUpdateGradeRecords={updateGradeRecords}
             toast={showToast}
             currentUser={currentUser}

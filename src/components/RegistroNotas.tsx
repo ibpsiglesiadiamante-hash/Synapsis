@@ -5,8 +5,8 @@
 
 import React, { useState } from 'react';
 import { FileSpreadsheet, Plus, Trash2, Edit2, Search, UserCheck, AlertCircle, ChevronLeft, ChevronRight, Printer, Sparkles } from 'lucide-react';
-import { User, Subject, Parcial, GradeRecord, Assignment, AssignmentSubmission } from '../types';
-import { uid, now, fmtDate, avatarColor, avatarLetter, isGrade5Approved } from '../lib/db';
+import { User, Subject, Parcial, Semester, GradeRecord, Assignment, AssignmentSubmission } from '../types';
+import { uid, now, fmtDate, avatarColor, avatarLetter, isGrade5Approved, resolveStudentSemester, isBlankSemesterValue } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 
 interface RegistroNotasProps {
@@ -14,6 +14,7 @@ interface RegistroNotasProps {
   users: User[];
   subjects: Subject[];
   parciales: Parcial[];
+  semesters?: Semester[];
   onUpdateGradeRecords: (updated: GradeRecord[]) => void;
   toast: (msg: string, type: 'success' | 'error' | 'warning' | 'info') => void;
   currentUser?: User;
@@ -22,7 +23,7 @@ interface RegistroNotasProps {
 }
 
 export default function RegistroNotas({ 
-  gradeRecords, users, subjects, parciales, onUpdateGradeRecords, toast, currentUser,
+  gradeRecords, users, subjects, parciales, semesters = [], onUpdateGradeRecords, toast, currentUser,
   assignments, assignmentSubmissions 
 }: RegistroNotasProps) {
   const isTeacher = currentUser?.rol === 'docente';
@@ -56,6 +57,17 @@ export default function RegistroNotas({
 
   const estudiantes = users.filter(u => u.rol === 'estudiante');
 
+  const getRecordSemesterLabel = (student?: User, sub?: Subject, parc?: Parcial): string => {
+    const candidates = [parc?.semestre, sub?.semestre, student?.semestre];
+    for (const raw of candidates) {
+      if (isBlankSemesterValue(raw)) continue;
+      const resolved = resolveStudentSemester(raw, semesters);
+      if (resolved?.nombre) return resolved.nombre;
+      return String(raw).trim();
+    }
+    return '—';
+  };
+
   const filteredRecords = gradeRecords
     .filter(r => {
       if (isTeacher) {
@@ -66,8 +78,12 @@ export default function RegistroNotas({
     .filter(r => {
       const student = users.find(u => u.id === r.estudianteId);
       const sub = subjects.find(s => s.id === r.asignaturaId);
-      const matchQuery = (student?.nombre || '').toLowerCase().includes(query.toLowerCase()) || 
-                         (sub?.nombre || '').toLowerCase().includes(query.toLowerCase());
+      const parc = parciales.find(p => p.id === r.parcialId);
+      const semLabel = getRecordSemesterLabel(student, sub, parc);
+      const q = query.toLowerCase();
+      const matchQuery = (student?.nombre || '').toLowerCase().includes(q) || 
+                         (sub?.nombre || '').toLowerCase().includes(q) ||
+                         semLabel.toLowerCase().includes(q);
       return matchQuery;
     });
 
@@ -263,7 +279,7 @@ export default function RegistroNotas({
   // EXPORT TO EXCEL COMPLIANT WITH SPANISH REGIONAL KEYWORDS AND COLUMNS
   const exportToExcel = () => {
     let csvContent = "\uFEFF"; // UTF-8 BOM
-    csvContent += "Estudiante;Cédula/Documento;Materia/Sílaba;Corte/Parcial;Evaluación 1 (EV1);Evaluación 2 (EV2);Trabajos;Nota Final;Aprobado;Observaciones;Fecha Registro\r\n";
+    csvContent += "Estudiante;Cédula/Documento;Materia/Sílaba;Semestre;Evaluación 1 (EV1);Evaluación 2 (EV2);Trabajos;Nota Final;Aprobado;Observaciones;Fecha Registro\r\n";
     
     filteredRecords.forEach(rec => {
       const student = users.find(u => u.id === rec.estudianteId);
@@ -272,7 +288,7 @@ export default function RegistroNotas({
       const stName = student?.nombre || 'Estudiante';
       const stDoc = student?.cedula || '—';
       const subName = sub ? sub.nombre : '—';
-      const parcName = parc ? parc.nombre : '—';
+      const semName = getRecordSemesterLabel(student, sub, parc);
       
       const v1 = (rec.notaEV1 != null && !isNaN(rec.notaEV1)) ? Number(rec.notaEV1) : (rec.nota != null && !isNaN(rec.nota) ? Number(rec.nota) : 0);
       const v2 = (rec.notaEV2 != null && !isNaN(rec.notaEV2)) ? Number(rec.notaEV2) : (rec.nota != null && !isNaN(rec.nota) ? Number(rec.nota) : 0);
@@ -288,7 +304,7 @@ export default function RegistroNotas({
       const fT = vT.toFixed(1).replace(".", ",");
       const fF = vF.toFixed(2).replace(".", ",");
       
-      csvContent += `"${stName}";"${stDoc}";"${subName}";"${parcName}";${f1};${f2};${fT};${fF};"${aprStr}";"${obs}";"${dateStr}"\r\n`;
+      csvContent += `"${stName}";"${stDoc}";"${subName}";"${semName}";${f1};${f2};${fT};${fF};"${aprStr}";"${obs}";"${dateStr}"\r\n`;
     });
     
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -386,7 +402,7 @@ export default function RegistroNotas({
                 <tr className="bg-slate-50 text-slate-400 font-medium text-xs uppercase tracking-wider theme-bg-surface border-b border-slate-200">
                   <th className="py-3 px-4">Estudiante</th>
                   <th className="py-3 px-4">Materia / Silabo</th>
-                  <th className="py-3 px-4">Corte Evaluado</th>
+                  <th className="py-3 px-4">Semestre</th>
                   <th className="py-3 px-1 text-center font-bold">EV1 (33%)</th>
                   <th className="py-3 px-1 text-center font-bold">EV2 (33%)</th>
                   <th className="py-3 px-1 text-center font-bold">Trabajo (33%)</th>
@@ -431,8 +447,8 @@ export default function RegistroNotas({
                       <td className="py-4 px-4 text-xs font-bold text-indigo-700">
                         {sub ? sub.nombre : '—'}
                       </td>
-                      <td className="py-4 px-4 text-xs text-slate-500">
-                        {parc ? parc.nombre : '—'}
+                      <td className="py-4 px-4 text-xs font-semibold text-slate-600 whitespace-nowrap">
+                        {getRecordSemesterLabel(student, sub, parc)}
                       </td>
                       <td className="py-4 px-1 text-center text-xs font-semibold text-slate-700">
                         {v1.toFixed(1)}
