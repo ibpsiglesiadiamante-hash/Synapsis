@@ -7,11 +7,67 @@ import React, { useState, useRef, useEffect } from 'react';
 import { 
   FileText, Download, Printer, Award, User as UserIcon, BookOpen, 
   Layers, Landmark, CheckCircle, XCircle, ShieldAlert, CheckSquare, Sparkles,
-  FileSpreadsheet, Users, Search, ChevronLeft, ChevronRight, TrendingUp, AlertCircle
+  FileSpreadsheet, Users, Search, ChevronLeft, ChevronRight, TrendingUp, AlertCircle,
+  Edit3, Save, RotateCcw, X
 } from 'lucide-react';
-import { User, Subject, Semester, Parcial, GradeRecord } from '../types';
-import { fmtDate, PASSING_GRADE_5, isGrade5Approved } from '../lib/db';
+import { User, Subject, Semester, Parcial, GradeRecord, Institution } from '../types';
+import { fmtDate, PASSING_GRADE_5, isGrade5Approved, normalizeParcialPeriod } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
+
+interface BoletinConfig {
+  institucionNombre: string;
+  institucionSiglas: string;
+  institucionSubtitulo: string;
+  institucionDetalle: string;
+  firmanteNombre: string;
+  firmanteCargo: string;
+  piePaginaLegal: string;
+}
+
+const BOLETIN_CONFIG_STORAGE_KEY = 'ep_boletin_config';
+
+function buildDefaultBoletinConfig(institutions?: Institution[]): BoletinConfig {
+  const inst = institutions && institutions.length > 0 ? institutions[0] : undefined;
+  const detailParts = [
+    inst?.codigo ? `Código / NIT: ${inst.codigo}` : '',
+    inst?.ciudad || 'CALI-VALLE',
+    inst?.telefono ? `Tel: ${inst.telefono}` : '',
+    inst?.email || 'ibpsiglesiadiamante@gmail.com',
+  ].filter(Boolean);
+
+  return {
+    institucionNombre: 'INSTITUTO BÍBLICO PATRICIO SYMES "IBPS"',
+    institucionSiglas: 'IBPS',
+    institucionSubtitulo: 'Formación Bíblica, Teológica y Ministerial',
+    institucionDetalle: detailParts.join(' | '),
+    firmanteNombre: 'Paula Gómez',
+    firmanteCargo: 'Coordinadora',
+    piePaginaLegal:
+      'Certificación académica oficial emitida por el Instituto Bíblico Patricio Symes "IBPS". Este documento acredita las calificaciones obtenidas por el estudiante durante el período lectivo indicado.',
+  };
+}
+
+function loadSavedBoletinConfig(institutions?: Institution[]): BoletinConfig {
+  const defaults = buildDefaultBoletinConfig(institutions);
+  if (typeof localStorage === 'undefined') return defaults;
+  try {
+    const raw = localStorage.getItem(BOLETIN_CONFIG_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      institucionNombre: typeof parsed.institucionNombre === 'string' && parsed.institucionNombre.trim() ? parsed.institucionNombre : defaults.institucionNombre,
+      institucionSiglas: typeof parsed.institucionSiglas === 'string' && parsed.institucionSiglas.trim() ? parsed.institucionSiglas : defaults.institucionSiglas,
+      institucionSubtitulo: typeof parsed.institucionSubtitulo === 'string' ? parsed.institucionSubtitulo : defaults.institucionSubtitulo,
+      institucionDetalle: typeof parsed.institucionDetalle === 'string' ? parsed.institucionDetalle : defaults.institucionDetalle,
+      firmanteNombre: typeof parsed.firmanteNombre === 'string' && parsed.firmanteNombre.trim() ? parsed.firmanteNombre : defaults.firmanteNombre,
+      firmanteCargo: typeof parsed.firmanteCargo === 'string' && parsed.firmanteCargo.trim() ? parsed.firmanteCargo : defaults.firmanteCargo,
+      piePaginaLegal: typeof parsed.piePaginaLegal === 'string' ? parsed.piePaginaLegal : defaults.piePaginaLegal,
+    };
+  } catch {
+    return defaults;
+  }
+}
 
 interface BoletinesProps {
   gradeRecords: GradeRecord[];
@@ -19,11 +75,12 @@ interface BoletinesProps {
   subjects: Subject[];
   semesters: Semester[];
   parciales: Parcial[];
+  institutions?: Institution[];
   toast: (msg: string, type: 'success' | 'error' | 'warning') => void;
   currentUser: User;
 }
 
-export default function Boletines({ gradeRecords, users, subjects, semesters, parciales, toast, currentUser }: BoletinesProps) {
+export default function Boletines({ gradeRecords, users, subjects, semesters, parciales, institutions = [], toast, currentUser }: BoletinesProps) {
   const isDocOrAdmin = currentUser.rol === 'admin' || currentUser.rol === 'docente';
   const students = users.filter(u => u.rol === 'estudiante');
 
@@ -33,6 +90,43 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
   const [printLayout, setPrintLayout] = useState<'slate' | 'royal' | 'charcoal'>('slate');
   const [showSignatures, setShowSignatures] = useState<boolean>(true);
   const [customComment, setCustomComment] = useState<string>('');
+  const [boletinConfig, setBoletinConfig] = useState<BoletinConfig>(() => loadSavedBoletinConfig(institutions));
+  const [draftConfig, setDraftConfig] = useState<BoletinConfig>(() => loadSavedBoletinConfig(institutions));
+  const [isEditingConfig, setIsEditingConfig] = useState<boolean>(false);
+
+  const handleOpenConfigEditor = () => {
+    setDraftConfig(boletinConfig);
+    setIsEditingConfig(prev => !prev);
+  };
+
+  const handleSaveBoletinConfig = () => {
+    const cleaned: BoletinConfig = {
+      institucionNombre: draftConfig.institucionNombre.trim() || 'INSTITUTO BÍBLICO PATRICIO SYMES "IBPS"',
+      institucionSiglas: (draftConfig.institucionSiglas.trim() || 'IBPS').toUpperCase().slice(0, 6),
+      institucionSubtitulo: draftConfig.institucionSubtitulo.trim(),
+      institucionDetalle: draftConfig.institucionDetalle.trim(),
+      firmanteNombre: draftConfig.firmanteNombre.trim() || 'Paula Gómez',
+      firmanteCargo: draftConfig.firmanteCargo.trim() || 'Coordinadora',
+      piePaginaLegal: draftConfig.piePaginaLegal.trim(),
+    };
+    setBoletinConfig(cleaned);
+    setDraftConfig(cleaned);
+    try {
+      localStorage.setItem(BOLETIN_CONFIG_STORAGE_KEY, JSON.stringify(cleaned));
+    } catch {}
+    setIsEditingConfig(false);
+    toast('Datos oficiales del boletín guardados correctamente', 'success');
+  };
+
+  const handleResetBoletinConfig = () => {
+    const defaults = buildDefaultBoletinConfig(institutions);
+    setBoletinConfig(defaults);
+    setDraftConfig(defaults);
+    try {
+      localStorage.removeItem(BOLETIN_CONFIG_STORAGE_KEY);
+    } catch {}
+    toast('Encabezado y firma restablecidos a valores oficiales IBPS', 'success');
+  };
 
   // Report View Type (Individual vs. Collective)
   const [reportType, setReportType] = useState<'individual' | 'colectivo'>('individual');
@@ -65,6 +159,36 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
   // - For each subject, find matching GradeRecords for those Parciales
   const activeParciales = parciales.filter(p => p.semestre === selectedSemesterId);
   const activeParcialIds = activeParciales.map(p => p.id);
+
+  // Agrupar cortes por período canónico (Evaluación I, Evaluación II, etc.)
+  // para evitar columnas repetidas llenas de "—" en la tabla y el diploma impreso.
+  const PERIOD_ORDER: Record<string, { order: number; label: string }> = {
+    parcial_1: { order: 1, label: 'Evaluación I' },
+    parcial_2: { order: 2, label: 'Evaluación II' },
+    parcial_3: { order: 3, label: 'Evaluación III' },
+    parcial_4: { order: 4, label: 'Evaluación IV' },
+    parcial_final: { order: 5, label: 'Evaluación Final' },
+  };
+  const groupedPeriodMap = new Map<string, { key: string; label: string; order: number; porcentaje: number; parcialIds: string[] }>();
+  activeParciales.forEach(p => {
+    const key = normalizeParcialPeriod(p.nombre) || p.id;
+    const meta = PERIOD_ORDER[key];
+    const existing = groupedPeriodMap.get(key);
+    if (existing) {
+      existing.parcialIds.push(p.id);
+    } else {
+      groupedPeriodMap.set(key, {
+        key,
+        label: meta ? meta.label : p.nombre,
+        order: meta ? meta.order : 99,
+        porcentaje: p.porcentaje || 50,
+        parcialIds: [p.id],
+      });
+    }
+  });
+  const groupedPeriods = Array.from(groupedPeriodMap.values()).sort(
+    (a, b) => a.order - b.order || a.label.localeCompare(b.label)
+  );
 
   // Compile subjects list that have at least one grade, or all subjects in general
   const academicReports = subjects.map(sub => {
@@ -187,7 +311,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     
     let csvContent = "sep=;\n";
     csvContent += `REPORTE ACADÉMICO INDIVIDUAL;${targetStudent.nombre}\n`;
-    csvContent += `Instituto Synapsis;NIT: 322199-B12;Resolución 2341-99\n`;
+    csvContent += `${boletinConfig.institucionNombre};${boletinConfig.institucionDetalle}\n`;
     csvContent += `Generado el: ${fmtDate(new Date().toISOString())}\n\n`;
     
     csvContent += `INFORMACIÓN DEL ESTUDIANTE;;INFORMACIÓN DEL REPORTE\n`;
@@ -197,16 +321,16 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     csvContent += `;;Promedio General;${generalAverage.toFixed(2).replace('.', ',')}\n\n`;
     
     csvContent += `ASIGNATURA;CÓDIGO;`;
-    activeParciales.forEach(p => {
-      csvContent += `${p.nombre} EV1;${p.nombre} EV2;${p.nombre} TRABAJOS;${p.nombre} NOTA FINAL (${p.porcentaje}%);`;
+    groupedPeriods.forEach(gp => {
+      csvContent += `${gp.label} EV1;${gp.label} EV2;${gp.label} TRABAJOS;${gp.label} NOTA FINAL (${gp.porcentaje}%);`;
     });
     csvContent += `DEFINITIVA GENERAL;DESEMPEÑO\n`;
     
     academicReports.forEach(rep => {
       if (!rep) return;
       csvContent += `"${rep.subject.nombre}";"${rep.subject.codigo || '---'}";`;
-      activeParciales.forEach(p => {
-        const gradeObj = rep.records.find(r => r.parcialId === p.id);
+      groupedPeriods.forEach(gp => {
+        const gradeObj = rep.records.find(r => gp.parcialIds.includes(r.parcialId));
         if (gradeObj) {
           const v1 = gradeObj.notaEV1 !== undefined ? gradeObj.notaEV1 : gradeObj.nota;
           const v2 = gradeObj.notaEV2 !== undefined ? gradeObj.notaEV2 : gradeObj.nota;
@@ -361,7 +485,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     
     let csvContent = "sep=;\n";
     csvContent += `REPORTE CONSOLIDADO COLECTIVO - SEMESTRE: ${targetSemester.nombre}\n`;
-    csvContent += `Instituto Synapsis;NIT: 322199-B12\n`;
+    csvContent += `${boletinConfig.institucionNombre};${boletinConfig.institucionDetalle}\n`;
     csvContent += `Generado el: ${fmtDate(new Date().toISOString())}\n\n`;
     
     // CSV table header
@@ -480,10 +604,19 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {isDocOrAdmin && (
+              <button
+                type="button"
+                onClick={handleOpenConfigEditor}
+                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+              >
+                <Edit3 className="w-4 h-4" /> Editar datos del boletín
+              </button>
+            )}
             <button
               onClick={exportIndividualExcel}
               disabled={academicReports.length === 0}
-              className="px-4 py-2.5 bg-emerald-650 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-40"
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-40"
             >
               <FileSpreadsheet className="w-4 h-4" /> Exportar a Excel
             </button>
@@ -588,9 +721,119 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
               type="text"
               value={customComment}
               onChange={e => setCustomComment(e.target.value)}
-              placeholder="Ej: Felicitaciones por el avance académico y excelente comportamiento social demostrado..."
+              placeholder="Ej: Felicitaciones por el avance académico y excelente dedicación demostrada..."
               className="w-full text-xs p-2.5 border rounded-xl bg-slate-50 focus:outline-none"
             />
+          </div>
+        )}
+
+        {/* PANEL EDITABLE DE ENCABEZADO, FIRMA Y PIE DEL BOLETÍN */}
+        {isDocOrAdmin && isEditingConfig && (
+          <div className="mt-4 pt-4 border-t border-slate-200 space-y-3 bg-slate-50/80 p-4 rounded-2xl border">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                  Editar encabezado, firma y texto oficial del boletín
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Los cambios se aplican inmediatamente a la vista previa, la impresión en diploma y la exportación a Excel.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEditingConfig(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+                title="Cerrar editor"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+              <div className="md:col-span-3">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Nombre de la Institución</label>
+                <input
+                  type="text"
+                  value={draftConfig.institucionNombre}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, institucionNombre: e.target.value }))}
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Siglas del Emblema</label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={draftConfig.institucionSiglas}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, institucionSiglas: e.target.value }))}
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800 font-bold uppercase"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Subtítulo / Lema</label>
+                <input
+                  type="text"
+                  value={draftConfig.institucionSubtitulo}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, institucionSubtitulo: e.target.value }))}
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Ciudad / Teléfono / Correo</label>
+                <input
+                  type="text"
+                  value={draftConfig.institucionDetalle}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, institucionDetalle: e.target.value }))}
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Nombre de quien firma</label>
+                <input
+                  type="text"
+                  value={draftConfig.firmanteNombre}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, firmanteNombre: e.target.value }))}
+                  placeholder="Ej: Paula Gómez"
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800 font-semibold"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Cargo de quien firma</label>
+                <input
+                  type="text"
+                  value={draftConfig.firmanteCargo}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, firmanteCargo: e.target.value }))}
+                  placeholder="Ej: Coordinadora"
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800 font-semibold"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Texto legal al pie del diploma</label>
+                <textarea
+                  rows={2}
+                  value={draftConfig.piePaginaLegal}
+                  onChange={e => setDraftConfig(prev => ({ ...prev, piePaginaLegal: e.target.value }))}
+                  className="w-full p-2 border border-slate-300 rounded-xl bg-white text-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleResetBoletinConfig}
+                className="px-3.5 py-2 text-xs font-bold text-slate-600 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Restablecer IBPS
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveBoletinConfig}
+                className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Save className="w-3.5 h-3.5" /> Guardar cambios
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -601,71 +844,99 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
           <ShieldAlert className="w-12 h-12 text-amber-500 mx-auto" />
           <h3 className="font-extrabold text-slate-800 text-sm">No se encontraron calificaciones</h3>
           <p className="text-xs text-slate-500 leading-relaxed">
-            El estudiante seleccionado ({targetStudent?.nombre || 'Alumno'}) no registra calificaciones cargadas en el sistema para los cortes evaluados de este semestre. El reporte solo puede emitirse una vez ingresada al menos una calficación en <b>Reg. de Notas</b>.
+            El estudiante seleccionado ({targetStudent?.nombre || 'Alumno'}) no registra calificaciones cargadas en el sistema para los cortes evaluados de este semestre. El reporte solo puede emitirse una vez ingresada al menos una calificación en <b>Reg. de Notas</b>.
           </p>
         </div>
       )}
 
-      {/* THE OFFICIAL REPORT SHEET CARD */}
+      {/* THE OFFICIAL DIPLOMA REPORT SHEET CARD */}
       {academicReports.length > 0 && targetStudent && targetSemester && (
         <div 
-          className={`bg-white rounded-3xl border-2 p-8 md:p-12 shadow-sm space-y-8 theme-bg-surface font-sans select-none print:shadow-none print:border-none print:p-0 print:m-0`}
-          style={{ borderColor: themeStyle.primaryHex }}
+          className="boletin-diploma-sheet bg-white rounded-2xl p-6 md:p-10 shadow-sm space-y-6 print:space-y-4 theme-bg-surface font-sans select-none"
+          style={{
+            border: `4px double ${themeStyle.primaryHex}`,
+            outline: `1px solid ${themeStyle.primaryHex}33`,
+            outlineOffset: '-8px',
+          }}
         >
-          {/* OFICIAL HEADER */}
-          <div className="flex flex-col md:flex-row justify-between items-center md:items-start gap-4 pb-6 border-b border-dashed border-slate-300">
-            {/* Logo / Emplem */}
-            <div className="flex items-center gap-3.5">
-              <div className="w-16 h-16 rounded-2xl flex items-center justify-center text-white font-black text-2xl tracking-tighter" style={{ backgroundColor: themeStyle.primaryHex }}>
-                SY
+          {/* OFFICIAL DIPLOMA HEADER */}
+          <div className="flex flex-col md:flex-row print:flex-row justify-between items-center md:items-start print:items-start gap-4 pb-5 print:pb-3 border-b border-dashed border-slate-300">
+            {/* Emblem & Institution Name */}
+            <div className="flex items-center gap-3.5 text-left">
+              <div
+                className="w-16 h-16 print:w-14 print:h-14 rounded-2xl flex items-center justify-center text-white font-black text-base print:text-sm tracking-tight shrink-0 shadow-xs"
+                style={{ backgroundColor: themeStyle.primaryHex }}
+              >
+                {boletinConfig.institucionSiglas}
               </div>
               <div>
-                <h1 className="text-lg font-black tracking-tight" style={{ color: themeStyle.primaryHex }}>INSTITUTO SYNAPSIS</h1>
-                <p className="text-[10px] text-slate-400 uppercase tracking-widest font-mono font-bold mt-1">Sistema Integrado de Matrícula y Notas</p>
-                <p className="text-[10px] text-slate-400 mt-0.5">Aprobado por el Ministerio de Educación | Resolución 2341-99</p>
+                <h1 className="text-base md:text-lg print:text-base font-black tracking-tight leading-tight uppercase" style={{ color: themeStyle.primaryHex }}>
+                  {boletinConfig.institucionNombre}
+                </h1>
+                {boletinConfig.institucionSubtitulo && (
+                  <p className="text-[10px] print:text-[9px] text-slate-600 uppercase tracking-widest font-bold mt-1">
+                    {boletinConfig.institucionSubtitulo}
+                  </p>
+                )}
+                {boletinConfig.institucionDetalle && (
+                  <p className="text-[10px] print:text-[8.5px] text-slate-500 mt-0.5">
+                    {boletinConfig.institucionDetalle}
+                  </p>
+                )}
               </div>
             </div>
 
             {/* Certificate metadata */}
-            <div className="text-right text-[10px] font-medium space-y-1 md:block flex flex-col items-center">
-              <div className="bg-slate-100 px-3 py-1 rounded-full inline-block font-extrabold" style={{ color: themeStyle.primaryHex }}>
+            <div className="text-right text-[10px] print:text-[9px] font-medium space-y-1 md:block print:block flex flex-col items-center shrink-0">
+              <div
+                className="bg-slate-100 px-3 py-1 rounded-full inline-block font-extrabold border"
+                style={{ color: themeStyle.primaryHex, borderColor: `${themeStyle.primaryHex}33` }}
+              >
                 BOLETÍN ACADÉMICO OFICIAL
               </div>
-              <p className="text-slate-400 font-mono mt-1">Cód. Registro: {targetStudent.id.substring(0, 8).toUpperCase()}-{targetSemester.id.substring(0, 4).toUpperCase()}</p>
-              <p className="text-slate-400">Generación: {fmtDate(new Date().toISOString())}</p>
+              <p className="text-slate-500 font-mono mt-1">
+                Cód. Registro: {targetStudent.id.substring(0, 8).toUpperCase()}-{targetSemester.id.substring(0, 4).toUpperCase()}
+              </p>
+              <p className="text-slate-500">Generación: {fmtDate(new Date().toISOString())}</p>
             </div>
           </div>
 
-          {/* STUDENT AND INSTITUTION PARTICULARS GRID */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50/50 p-5 rounded-2xl border border-slate-100 theme-bg-surface">
-            <div className="space-y-2 text-xs">
-              <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest" style={{ color: themeStyle.primaryHex }}>INFORMACIÓN DEL ESTUDIANTE</h3>
+          {/* STUDENT AND PERIOD PARTICULARS GRID */}
+          <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-5 print:gap-4 bg-slate-50/60 p-4 print:p-3 rounded-xl border border-slate-200 theme-bg-surface">
+            <div className="space-y-1.5 text-xs print:text-[10pt]">
+              <h3 className="text-[10px] font-bold uppercase tracking-widest" style={{ color: themeStyle.primaryHex }}>
+                INFORMACIÓN DEL ESTUDIANTE
+              </h3>
               <div className="grid grid-cols-3 font-medium">
-                <span className="text-slate-400 font-semibold">Estudiante:</span>
-                <span className="col-span-2 text-slate-800 font-extrabold">{targetStudent.nombre}</span>
+                <span className="text-slate-500 font-semibold">Estudiante:</span>
+                <span className="col-span-2 text-slate-900 font-extrabold">{targetStudent.nombre}</span>
               </div>
               <div className="grid grid-cols-3 font-medium">
-                <span className="text-slate-400 font-semibold">Identificación:</span>
-                <span className="col-span-2 text-slate-700 font-mono font-bold">{targetStudent.cedula || '---'}</span>
+                <span className="text-slate-500 font-semibold">Identificación:</span>
+                <span className="col-span-2 text-slate-800 font-mono font-bold">{targetStudent.cedula || '---'}</span>
               </div>
               <div className="grid grid-cols-3 font-medium">
-                <span className="text-slate-400 font-semibold">Correo:</span>
-                <span className="col-span-2 text-slate-600 font-bold">{targetStudent.email}</span>
+                <span className="text-slate-500 font-semibold">Correo:</span>
+                <span className="col-span-2 text-slate-700 font-bold break-all">{targetStudent.email}</span>
               </div>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <h3 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest" style={{ color: themeStyle.primaryHex }}>INFORMACIÓN DEL PERÍODO LECTIVO</h3>
+            <div className="space-y-1.5 text-xs print:text-[10pt]">
+              <h3 className="text-[10px] font-bold uppercase tracking-widest" style={{ color: themeStyle.primaryHex }}>
+                INFORMACIÓN DEL PERÍODO LECTIVO
+              </h3>
               <div className="grid grid-cols-3 font-medium">
-                <span className="text-slate-400 font-semibold">Semestre:</span>
-                <span className="col-span-2 text-slate-800 font-extrabold">{targetSemester.nombre}</span>
+                <span className="text-slate-500 font-semibold">Semestre:</span>
+                <span className="col-span-2 text-slate-900 font-extrabold">{targetSemester.nombre}</span>
               </div>
               <div className="grid grid-cols-3 font-medium">
-                <span className="text-slate-400 font-semibold">Asist. Consolidada:</span>
-                <span className="col-span-2 text-indigo-700 font-black">{attendanceRate}% Presencialidad</span>
+                <span className="text-slate-500 font-semibold">Asistencia:</span>
+                <span className="col-span-2 font-black" style={{ color: themeStyle.primaryHex }}>
+                  {attendanceRate}% Presencialidad
+                </span>
               </div>
               <div className="grid grid-cols-3 font-medium">
-                <span className="text-slate-400 font-semibold">Estado Acad.:</span>
+                <span className="text-slate-500 font-semibold">Estado Acad.:</span>
                 <span className={`col-span-2 font-black ${isGrade5Approved(generalAverage) ? 'text-emerald-700' : 'text-rose-600'}`}>
                   {isGrade5Approved(generalAverage) ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO'}
                 </span>
@@ -674,56 +945,65 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
           </div>
 
           {/* MAIN GRADES ACADEMIC REPORT TABLE */}
-          <div className="space-y-4">
-            <h3 className="text-xs font-bold text-slate-400 tracking-wider mb-2 uppercase" style={{ color: themeStyle.primaryHex }}>NOTAS Y ASIGNATURAS EVALUADAS</h3>
-            <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="space-y-2.5 print:space-y-1.5">
+            <h3 className="text-xs print:text-[9.5pt] font-bold tracking-wider uppercase" style={{ color: themeStyle.primaryHex }}>
+              NOTAS Y ASIGNATURAS EVALUADAS
+            </h3>
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-55 relative" style={{ backgroundColor: themeStyle.bgHeader }}>
-                    <th className="py-3 px-4 font-extrabold text-slate-700 w-1/3">Asignatura / Área de Desarrollo</th>
-                    {activeParciales.map(p => (
-                      <th key={p.id} className="py-3 px-3 font-extrabold text-slate-600 text-center">{p.nombre} ({p.porcentaje}%)</th>
+                  <tr style={{ backgroundColor: themeStyle.bgHeader }}>
+                    <th className="py-2.5 px-4 font-extrabold text-slate-800">Asignatura / Área de Formación</th>
+                    {groupedPeriods.map(gp => (
+                      <th key={gp.key} className="py-2.5 px-3 font-extrabold text-slate-700 text-center whitespace-nowrap">
+                        {gp.label} ({gp.porcentaje}%)
+                      </th>
                     ))}
-                    <th className="py-3 px-4 font-black text-slate-800 text-center">Definitiva ({PASSING_GRADE_5.toFixed(1)} mínimo)</th>
-                    <th className="py-3 px-4 font-black text-slate-800 text-center">Nivel Desempeño</th>
+                    <th className="py-2.5 px-3 font-black text-slate-900 text-center whitespace-nowrap">
+                      Definitiva ({PASSING_GRADE_5.toFixed(1)} mín.)
+                    </th>
+                    <th className="py-2.5 px-3 font-black text-slate-900 text-center whitespace-nowrap">
+                      Desempeño
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {academicReports.map(rep => {
                     if (!rep) return null;
                     return (
-                      <tr key={rep.subject.id} className="hover:bg-slate-50/40">
-                        <td className="py-3.5 px-4">
-                          <div className="font-extrabold text-slate-800 leading-snug">{rep.subject.nombre}</div>
-                          <div className="text-[10px] text-slate-400 mt-0.5 font-mono">Cód: {rep.subject.codigo || 'MAT-00'}</div>
+                      <tr key={rep.subject.id}>
+                        <td className="py-2.5 px-4">
+                          <div className="font-extrabold text-slate-900 leading-snug">{rep.subject.nombre}</div>
+                          <div className="text-[10px] print:text-[8pt] text-slate-500 mt-0.5 font-mono">
+                            Cód: {rep.subject.codigo || 'MAT-00'}
+                          </div>
                         </td>
                         
-                        {/* Parcial grades matching */}
-                        {activeParciales.map(p => {
-                          const gradeObj = rep.records.find(r => r.parcialId === p.id);
-                          if (!gradeObj) return <td key={p.id} className="py-3.5 px-3 text-center text-slate-400 font-mono">—</td>;
+                        {groupedPeriods.map(gp => {
+                          const gradeObj = rep.records.find(r => gp.parcialIds.includes(r.parcialId));
+                          if (!gradeObj) {
+                            return <td key={gp.key} className="py-2.5 px-3 text-center text-slate-400 font-mono">—</td>;
+                          }
                           const v1 = gradeObj.notaEV1 != null ? Number(gradeObj.notaEV1) : Number(gradeObj.nota || 0);
                           const v2 = gradeObj.notaEV2 != null ? Number(gradeObj.notaEV2) : Number(gradeObj.nota || 0);
                           const vT = gradeObj.notaTrabajo != null ? Number(gradeObj.notaTrabajo) : Number(gradeObj.nota || 0);
                           const gradeVal = Number(gradeObj.nota || 0);
                           return (
-                            <td key={p.id} className="py-3.5 px-3 text-center text-slate-600 font-mono">
+                            <td key={gp.key} className="py-2.5 px-3 text-center text-slate-700 font-mono whitespace-nowrap">
                               <span className="font-extrabold text-xs block">{gradeVal.toFixed(2)}</span>
-                              <span className="text-[9px] text-slate-400 block font-mono mt-0.5 leading-none">
+                              <span className="text-[9px] print:text-[7.5pt] text-slate-500 block font-mono mt-0.5 leading-none">
                                 {v1.toFixed(1)} / {v2.toFixed(1)} / {vT.toFixed(1)}
                               </span>
                             </td>
                           );
                         })}
 
-                        {/* Final Definitiva */}
-                        <td className="py-3.5 px-4 text-center font-mono font-black" style={{ color: rep.isApproved ? '#047857' : '#be123c' }}>
+                        <td className="py-2.5 px-3 text-center font-mono font-black" style={{ color: rep.isApproved ? '#047857' : '#be123c' }}>
                           {(Number(rep.finalAverage) || 0).toFixed(2)}
                         </td>
 
-                        {/* Band Rating Label */}
-                        <td className="py-3.5 px-4 text-center">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider ${rep.labelColor}`}>
+                        <td className="py-2.5 px-3 text-center">
+                          <span className={`px-2 py-0.5 rounded text-[10px] print:text-[8pt] font-black uppercase tracking-wider ${rep.labelColor}`}>
                             {rep.performance}
                           </span>
                         </td>
@@ -733,88 +1013,88 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                 </tbody>
               </table>
             </div>
-            <p className="text-[10px] text-slate-400 italic mt-2 text-left print:text-black">
-              * Nota: Los valores expresados bajo cada corte representan la Nota Final del Corte, seguida por su desglose: (Evaluación 1 / Evaluación 2 / Trabajos), promediados al 33.3% cada uno con escala de 0.0 a 5.0.
+            <p className="text-[9.5px] print:text-[8pt] text-slate-500 italic text-left">
+              * Nota: Los valores bajo cada corte muestran la Nota Final seguida por su desglose (Evaluación 1 / Evaluación 2 / Trabajos) en escala de 0.0 a 5.0 (nota mínima aprobatoria: {PASSING_GRADE_5.toFixed(1)}).
             </p>
           </div>
 
-          {/* HISTORIC PERFORMANCE GRAPHICS AND DIRECTOR COMMENT */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-4">
-            {/* Visual metrics summaries */}
-            <div className="md:col-span-5 bg-slate-50 p-5 rounded-2xl border border-slate-150 flex flex-col justify-between space-y-4 theme-bg-surface">
-              <h4 className="text-[11px] font-extrabold text-slate-500 uppercase tracking-widest" style={{ color: themeStyle.primaryHex }}>RESUMEN ACADÉMICO</h4>
-              
-              <div className="space-y-3 pt-2">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-slate-450 font-semibold">Materias Promediadas:</span>
-                  <span className="font-black text-slate-800">{totalSubjectsCount}</span>
+          {/* SUMMARY & CONCEPT */}
+          <div className="boletin-print-compact-gap grid grid-cols-1 md:grid-cols-12 print:grid-cols-12 gap-5 print:gap-3 pt-1">
+            <div className="md:col-span-5 print:col-span-5 bg-slate-50 p-4 print:p-3 rounded-xl border border-slate-200 flex flex-col justify-between space-y-2 theme-bg-surface">
+              <h4 className="text-[10px] font-extrabold uppercase tracking-widest" style={{ color: themeStyle.primaryHex }}>
+                RESUMEN ACADÉMICO
+              </h4>
+              <div className="space-y-1.5 text-xs print:text-[9.5pt]">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-semibold">Materias Evaluadas:</span>
+                  <span className="font-black text-slate-900">{totalSubjectsCount}</span>
                 </div>
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-slate-400 font-semibold">Materias Aprobadas:</span>
-                  <span className="font-black text-emerald-600 flex items-center gap-1">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-semibold">Materias Aprobadas:</span>
+                  <span className="font-black text-emerald-700 flex items-center gap-1">
                     <CheckCircle className="w-3.5 h-3.5" /> {approvedCount}
                   </span>
                 </div>
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-slate-400 font-semibold">Materias Reprobadas:</span>
-                  <span className="font-black text-rose-500 flex items-center gap-1">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500 font-semibold">Materias Reprobadas:</span>
+                  <span className="font-black text-rose-600 flex items-center gap-1">
                     {failedCount > 0 ? <XCircle className="w-3.5 h-3.5" /> : null} {failedCount}
                   </span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
-                  <span className="text-xs text-slate-900 font-extrabold">PROMEDIO CONFIGURADO:</span>
-                  <span className="text-lg font-black" style={{ color: themeStyle.primaryHex }}>{generalAverage.toFixed(2)}</span>
+                  <span className="text-xs text-slate-900 font-extrabold">PROMEDIO GENERAL:</span>
+                  <span className="text-lg print:text-base font-black" style={{ color: themeStyle.primaryHex }}>
+                    {generalAverage.toFixed(2)}
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Performance status write-up */}
-            <div className="md:col-span-7 bg-slate-50 p-5 rounded-2xl border border-slate-150 space-y-3.5 flex flex-col justify-between theme-bg-surface">
+            <div className="md:col-span-7 print:col-span-7 bg-slate-50 p-4 print:p-3 rounded-xl border border-slate-200 space-y-2 flex flex-col justify-between theme-bg-surface">
               <div>
-                <span className="text-[9px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded uppercase tracking-wider">
-                  Valoración de Rector Rectoría
+                <span className="text-[9px] font-mono font-bold bg-white border border-slate-200 px-2 py-0.5 rounded uppercase tracking-wider" style={{ color: themeStyle.primaryHex }}>
+                  Concepto Académico General
                 </span>
-                <h4 className="font-black text-slate-800 text-xs mt-2 uppercase" style={{ color: themeStyle.primaryHex }}>{generalPerformance}</h4>
-                <p className="text-slate-500 text-xs leading-relaxed italic mt-1">{performanceSummaryDesc}</p>
+                <h4 className="font-black text-xs print:text-[10pt] mt-2 uppercase" style={{ color: themeStyle.primaryHex }}>
+                  {generalPerformance}
+                </h4>
+                <p className="text-slate-600 text-xs print:text-[9.5pt] leading-relaxed italic mt-1">
+                  {performanceSummaryDesc}
+                </p>
               </div>
 
               {(customComment || (!isDocOrAdmin && academicReports.length > 0)) && (
-                <div className="border-t border-slate-200 pt-3.5 text-xs text-slate-600 font-semibold italic">
-                  <b>Observación del Tutor:</b> {customComment || 'Rendimiento general destacado. Excelente dedicación y puntualidad demostrada en el semestre escolar.'}
+                <div className="border-t border-slate-200 pt-2 text-xs print:text-[9.5pt] text-slate-700 font-semibold italic">
+                  <b>Observación:</b> {customComment || 'Rendimiento general destacado. Excelente dedicación y constancia durante el semestre.'}
                 </div>
               )}
             </div>
           </div>
 
-          {/* SIGNATURE SECTION AND SECURE VERIFICATION FOOTER */}
+          {/* SINGLE OFFICIAL CENTERED SIGNATURE */}
           {showSignatures && (
-            <div className="pt-8 border-t border-dashed border-slate-300 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 text-center text-xs font-semibold">
-              <div className="flex flex-col items-center justify-end h-28 space-y-2">
-                <div className="italic text-slate-400 font-serif text-sm">Dr. Hernando García</div>
-                <div className="w-2/3 border-b border-slate-300"></div>
-                <div className="text-[10px] text-slate-400 uppercase tracking-widest block font-bold">Rector de Instituciones</div>
-              </div>
-
-              <div className="flex flex-col items-center justify-end h-28 space-y-2">
-                <div className="italic text-slate-400 font-serif text-sm">Lic. Juan de Jesús María</div>
-                <div className="w-2/3 border-b border-slate-300"></div>
-                <div className="text-[10px] text-slate-400 uppercase tracking-widest block font-bold">Director de Curso y Grado</div>
-              </div>
-
-              <div className="flex flex-col items-center justify-end h-28 space-y-2">
-                {/* Official seal image simulation inside code */}
-                <div className="relative flex items-center justify-center p-3 rounded-full border-4 border-double border-indigo-200 border-indigo-300/40 text-[9px] font-bold text-indigo-600 uppercase tracking-widest select-none select-none my-1 opacity-60">
-                  <div className="font-serif">STAMP OF EDUCATION / APPROVAL</div>
+            <div className="pt-10 print:pt-8 pb-2 flex justify-center text-center">
+              <div className="flex flex-col items-center w-72">
+                <div className="italic text-slate-700 font-serif text-base mb-1 tracking-wide">
+                  {boletinConfig.firmanteNombre}
                 </div>
-                <div className="text-[10px] text-slate-400 uppercase tracking-widest block font-bold">Registro de Calificación</div>
+                <div className="w-full border-b-2 border-slate-400"></div>
+                <div className="text-xs font-black text-slate-900 uppercase tracking-wider mt-1.5">
+                  {boletinConfig.firmanteNombre}
+                </div>
+                <div className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">
+                  {boletinConfig.firmanteCargo}
+                </div>
               </div>
             </div>
           )}
 
-          {/* Verification legal disclaimer */}
-          <div className="pt-6 border-t border-slate-100 text-center text-[9px] text-slate-400 leading-relaxed max-w-2xl mx-auto font-mono">
-            Este boletín de calificaciones de rendimiento escolar es una certificación oficial digital válida para traslados y trámites ante la secretaría de educación nacional. Generado con firma electrónica e integridad hash asegurada.
-          </div>
+          {/* OFFICIAL FOOTER */}
+          {boletinConfig.piePaginaLegal && (
+            <div className="pt-4 print:pt-2 border-t border-slate-200 text-center text-[9.5px] print:text-[8pt] text-slate-500 leading-relaxed max-w-2xl mx-auto">
+              {boletinConfig.piePaginaLegal}
+            </div>
+          )}
         </div>
       )}
         </>

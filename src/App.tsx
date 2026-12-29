@@ -2162,6 +2162,7 @@ export default function App() {
             subjects={db.subjects}
             semesters={db.semesters}
             parciales={db.parciales}
+            institutions={db.institutions}
             toast={showToast}
             currentUser={currentUser}
           />

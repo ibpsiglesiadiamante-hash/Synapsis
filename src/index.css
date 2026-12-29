@@ -684,6 +684,47 @@ body.theme-cosmos-contraste .border-slate-200 {
   tr {
     page-break-inside: avoid !important;
   }
+
+  @page {
+    size: letter portrait;
+    margin: 8mm;
+  }
+
+  .boletin-diploma-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 10mm 11mm 8mm 11mm !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .boletin-diploma-sheet table {
+    font-size: 9pt !important;
+  }
+
+  .boletin-diploma-sheet th,
+  .boletin-diploma-sheet td {
+    padding: 5px 8px !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-top: none !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+  }
+
+  .boletin-diploma-sheet thead th {
+    border-bottom: 1.5px solid #cbd5e1 !important;
+  }
+
+  .boletin-print-compact-gap {
+    gap: 10px !important;
+  }
 }
 
 /* 3D High-Relief Text Shadows & Petrol Teal Utilities */
