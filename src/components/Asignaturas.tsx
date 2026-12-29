@@ -6,7 +6,7 @@
 import React, { useState, useMemo } from 'react';
 import { 
   Plus, Trash2, Edit2, BookOpen, GraduationCap, Users, ChevronLeft, ChevronRight, 
-  Search, Sparkles, RefreshCw, Layers, LayoutGrid, Table as TableIcon, BookmarkCheck, ArrowRight
+  Search, Sparkles, RefreshCw, Layers, LayoutGrid, Table as TableIcon, BookmarkCheck
 } from 'lucide-react';
 import { Subject, User, Semester } from '../types';
 import { uid, now, fmtDate, generateSubjectCode, backupAppState, normalizeSubjectCanonicalKey, normalizeSemesterCanonicalKey, markAsDeleted, unmarkAsDeleted } from '../lib/db';
@@ -639,12 +639,8 @@ export default function Asignaturas({
                                 key={sub.id}
                                 className="group relative bg-white hover:bg-amber-50/60 p-3 sm:p-3.5 rounded-xl border border-slate-200/90 hover:border-amber-400 transition-all flex flex-col justify-center min-h-[90px] shadow-xs"
                               >
-                                <div className="flex items-center gap-2.5">
-                                  {/* Orange Arrow exactly as in user reference */}
-                                  <ArrowRight className="w-5 h-5 text-[#ea580c] shrink-0 stroke-[2.5]" />
-                                  <div className="font-extrabold text-xs sm:text-[13px] text-slate-900 leading-snug flex-1 text-center pr-1">
-                                    {sub.nombre}
-                                  </div>
+                                <div className="font-extrabold text-xs sm:text-[13px] text-slate-900 leading-snug text-center">
+                                  {sub.nombre}
                                 </div>
 
                                 <div className="mt-2 flex items-center gap-1 text-[10px] text-slate-500">
