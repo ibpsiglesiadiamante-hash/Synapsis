@@ -11,8 +11,78 @@ import {
   Edit3, Save, RotateCcw, X
 } from 'lucide-react';
 import { User, Subject, Semester, Parcial, GradeRecord, Institution } from '../types';
-import { fmtDate, PASSING_GRADE_5, isGrade5Approved, normalizeParcialPeriod } from '../lib/db';
+import { fmtDate, PASSING_GRADE_5, isGrade5Approved, normalizeParcialPeriod, areSemestersEquivalent } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
+
+function consolidateSubjectGrades(records: GradeRecord[], semParciales: Parcial[]) {
+  const validNum = (v: unknown): number | null => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  if (records.length === 1) {
+    const r = records[0];
+    const p = semParciales.find(arc => arc.id === r.parcialId);
+    const pKey = p ? normalizeParcialPeriod(p.nombre) : '';
+    const rawEv1 = validNum(r.notaEV1);
+    const rawEv2 = validNum(r.notaEV2);
+    const rawTrab = validNum(r.notaTrabajo);
+    const rawNota = validNum(r.nota);
+
+    let ev1 = rawEv1;
+    let ev2 = rawEv2;
+    const trabajo = rawTrab;
+    if (ev1 === null && ev2 === null && trabajo === null && rawNota !== null) {
+      if (pKey === 'parcial_2') ev2 = rawNota;
+      else ev1 = rawNota;
+    }
+
+    const finalAverage = rawNota !== null
+      ? Number(rawNota.toFixed(2))
+      : (() => {
+          const vals = [ev1, ev2, trabajo].filter((x): x is number => x !== null);
+          return vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)) : 0;
+        })();
+
+    return { ev1, ev2, trabajo, finalAverage };
+  }
+
+  const ev1Values: number[] = [];
+  const ev2Values: number[] = [];
+  const trabValues: number[] = [];
+
+  records.forEach(r => {
+    const p = semParciales.find(arc => arc.id === r.parcialId);
+    const pKey = p ? normalizeParcialPeriod(p.nombre) : '';
+    const rEv1 = validNum(r.notaEV1);
+    const rEv2 = validNum(r.notaEV2);
+    const rTrab = validNum(r.notaTrabajo);
+    const rNota = validNum(r.nota);
+
+    if (rEv1 !== null) ev1Values.push(rEv1);
+    if (rEv2 !== null) ev2Values.push(rEv2);
+    if (rTrab !== null) trabValues.push(rTrab);
+
+    if (rEv1 === null && rEv2 === null && rTrab === null && rNota !== null) {
+      if (pKey === 'parcial_2') ev2Values.push(rNota);
+      else ev1Values.push(rNota);
+    }
+  });
+
+  const avg = (arr: number[]): number | null =>
+    arr.length > 0 ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2)) : null;
+
+  const ev1 = avg(ev1Values);
+  const ev2 = avg(ev2Values);
+  const trabajo = avg(trabValues);
+  const components = [ev1, ev2, trabajo].filter((x): x is number => x !== null);
+  const finalAverage = components.length > 0
+    ? Number((components.reduce((a, b) => a + b, 0) / components.length).toFixed(2))
+    : 0;
+
+  return { ev1, ev2, trabajo, finalAverage };
+}
 
 interface BoletinConfig {
   institucionNombre: string;
@@ -153,65 +223,25 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
   const targetStudent = users.find(u => u.id === selectedStudentId);
   const targetSemester = semesters.find(s => s.id === selectedSemesterId);
 
-  // Filter and compile results
-  // For the selected student and semester:
-  // - Identify matching Parciales belonging to this semester
-  // - For each subject, find matching GradeRecords for those Parciales
-  const activeParciales = parciales.filter(p => p.semestre === selectedSemesterId);
+  // Filter and compile results for the selected student and semester
+  const activeParciales = parciales.filter(p => areSemestersEquivalent(p.semestre, selectedSemesterId, semesters));
   const activeParcialIds = activeParciales.map(p => p.id);
 
-  // Agrupar cortes por período canónico (Evaluación I, Evaluación II, etc.)
-  // para evitar columnas repetidas llenas de "—" en la tabla y el diploma impreso.
-  const PERIOD_ORDER: Record<string, { order: number; label: string }> = {
-    parcial_1: { order: 1, label: 'Evaluación I' },
-    parcial_2: { order: 2, label: 'Evaluación II' },
-    parcial_3: { order: 3, label: 'Evaluación III' },
-    parcial_4: { order: 4, label: 'Evaluación IV' },
-    parcial_final: { order: 5, label: 'Evaluación Final' },
-  };
-  const groupedPeriodMap = new Map<string, { key: string; label: string; order: number; porcentaje: number; parcialIds: string[] }>();
-  activeParciales.forEach(p => {
-    const key = normalizeParcialPeriod(p.nombre) || p.id;
-    const meta = PERIOD_ORDER[key];
-    const existing = groupedPeriodMap.get(key);
-    if (existing) {
-      existing.parcialIds.push(p.id);
-    } else {
-      groupedPeriodMap.set(key, {
-        key,
-        label: meta ? meta.label : p.nombre,
-        order: meta ? meta.order : 99,
-        porcentaje: p.porcentaje || 50,
-        parcialIds: [p.id],
-      });
-    }
-  });
-  const groupedPeriods = Array.from(groupedPeriodMap.values()).sort(
-    (a, b) => a.order - b.order || a.label.localeCompare(b.label)
-  );
-
-  // Compile subjects list that have at least one grade, or all subjects in general
+  // Compile subjects list that have at least one grade in this semester, consolidating EV1 + EV2 + Trabajo
   const academicReports = subjects.map(sub => {
-    const records = gradeRecords.filter(r => 
-      r.estudianteId === selectedStudentId && 
-      r.asignaturaId === sub.id && 
-      activeParcialIds.includes(r.parcialId)
-    );
+    const records = gradeRecords.filter(r => {
+      if (r.estudianteId !== selectedStudentId || r.asignaturaId !== sub.id) return false;
+      if (activeParcialIds.includes(r.parcialId)) return true;
+      if (sub.semestre && areSemestersEquivalent(sub.semestre, selectedSemesterId, semesters)) {
+        const linkedParc = parciales.find(p => p.id === r.parcialId);
+        return !linkedParc || !linkedParc.semestre || areSemestersEquivalent(linkedParc.semestre, selectedSemesterId, semesters);
+      }
+      return false;
+    });
 
     if (records.length === 0) return null;
 
-    // Calculate weighted average based on parcial percentage, or default simple average
-    let totalScore = 0;
-    let totalWeight = 0;
-
-    records.forEach(r => {
-      const p = activeParciales.find(arc => arc.id === r.parcialId);
-      const weight = p?.porcentaje || 30; // standard default
-      totalScore += r.nota * weight;
-      totalWeight += weight;
-    });
-
-    const finalAverage = totalWeight > 0 ? Number((totalScore / totalWeight).toFixed(2)) : 0;
+    const { ev1, ev2, trabajo, finalAverage } = consolidateSubjectGrades(records, activeParciales);
     const isApproved = isGrade5Approved(finalAverage); // Global passing threshold: 3.5/5.0 (70%)
 
     // Performance band
@@ -231,6 +261,9 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     return {
       subject: sub,
       records,
+      ev1,
+      ev2,
+      trabajo,
       finalAverage,
       isApproved,
       performance,
@@ -320,31 +353,14 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     csvContent += `Correo;${targetStudent.email};Estado Académico;${isGrade5Approved(generalAverage) ? 'APROBADO' : 'REQUERIMIENTO MEJORAMIENTO'}\n`;
     csvContent += `;;Promedio General;${generalAverage.toFixed(2).replace('.', ',')}\n\n`;
     
-    csvContent += `ASIGNATURA;CÓDIGO;`;
-    groupedPeriods.forEach(gp => {
-      csvContent += `${gp.label} EV1;${gp.label} EV2;${gp.label} TRABAJOS;${gp.label} NOTA FINAL (${gp.porcentaje}%);`;
-    });
-    csvContent += `DEFINITIVA GENERAL;DESEMPEÑO\n`;
+    csvContent += `ASIGNATURA;CÓDIGO;EVALUACIÓN I (33.3%);EVALUACIÓN II (33.3%);TRABAJO (33.3%);DEFINITIVA GENERAL;DESEMPEÑO\n`;
     
     academicReports.forEach(rep => {
       if (!rep) return;
-      csvContent += `"${rep.subject.nombre}";"${rep.subject.codigo || '---'}";`;
-      groupedPeriods.forEach(gp => {
-        const gradeObj = rep.records.find(r => gp.parcialIds.includes(r.parcialId));
-        if (gradeObj) {
-          const v1 = gradeObj.notaEV1 !== undefined ? gradeObj.notaEV1 : gradeObj.nota;
-          const v2 = gradeObj.notaEV2 !== undefined ? gradeObj.notaEV2 : gradeObj.nota;
-          const vT = gradeObj.notaTrabajo !== undefined ? gradeObj.notaTrabajo : gradeObj.nota;
-          const f1 = v1.toFixed(1).replace('.', ',');
-          const f2 = v2.toFixed(1).replace('.', ',');
-          const fT = vT.toFixed(1).replace('.', ',');
-          const fF = gradeObj.nota.toFixed(2).replace('.', ',');
-          csvContent += `${f1};${f2};${fT};${fF};`;
-        } else {
-          csvContent += `—;—;—;—;`;
-        }
-      });
-      csvContent += `${rep.finalAverage.toFixed(2).replace('.', ',')};${rep.performance}\n`;
+      const f1 = rep.ev1 !== null ? rep.ev1.toFixed(1).replace('.', ',') : '—';
+      const f2 = rep.ev2 !== null ? rep.ev2.toFixed(1).replace('.', ',') : '—';
+      const fT = rep.trabajo !== null ? rep.trabajo.toFixed(1).replace('.', ',') : '—';
+      csvContent += `"${rep.subject.nombre}";"${rep.subject.codigo || '---'}";${f1};${f2};${fT};${rep.finalAverage.toFixed(2).replace('.', ',')};${rep.performance}\n`;
     });
     
     csvContent += `\n`;
@@ -369,7 +385,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
   };
 
   // --- COLLECTIVE MATRIX COMPUTATION FOR ALL STUDENTS ---
-  const activeSemParciales = parciales.filter(p => p.semestre === selectedSemesterId);
+  const activeSemParciales = parciales.filter(p => areSemestersEquivalent(p.semestre, selectedSemesterId, semesters));
   const activeSemParcialIds = activeSemParciales.map(p => p.id);
 
   const studentsCollectiveReport = students.map(st => {
@@ -379,25 +395,19 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     let failedSubjectsCount = 0;
 
     const subjectsGrades = subjects.map(sub => {
-      const records = gradeRecords.filter(r => 
-        r.estudianteId === st.id && 
-        r.asignaturaId === sub.id && 
-        activeSemParcialIds.includes(r.parcialId)
-      );
+      const records = gradeRecords.filter(r => {
+        if (r.estudianteId !== st.id || r.asignaturaId !== sub.id) return false;
+        if (activeSemParcialIds.includes(r.parcialId)) return true;
+        if (sub.semestre && areSemestersEquivalent(sub.semestre, selectedSemesterId, semesters)) {
+          const linkedParc = parciales.find(p => p.id === r.parcialId);
+          return !linkedParc || !linkedParc.semestre || areSemestersEquivalent(linkedParc.semestre, selectedSemesterId, semesters);
+        }
+        return false;
+      });
 
       if (records.length === 0) return { subject: sub, finalAverage: null };
 
-      let subScore = 0;
-      let totalWeight = 0;
-
-      records.forEach(r => {
-        const p = activeSemParciales.find(arc => arc.id === r.parcialId);
-        const weight = p?.porcentaje || 30;
-        subScore += r.nota * weight;
-        totalWeight += weight;
-      });
-
-      const finalAverage = totalWeight > 0 ? Number((subScore / totalWeight).toFixed(2)) : 0;
+      const { finalAverage } = consolidateSubjectGrades(records, activeSemParciales);
       const isApproved = isGrade5Approved(finalAverage);
 
       totalScore += finalAverage;
@@ -954,11 +964,15 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                 <thead>
                   <tr style={{ backgroundColor: themeStyle.bgHeader }}>
                     <th className="py-2.5 px-4 font-extrabold text-slate-800">Asignatura / Área de Formación</th>
-                    {groupedPeriods.map(gp => (
-                      <th key={gp.key} className="py-2.5 px-3 font-extrabold text-slate-700 text-center whitespace-nowrap">
-                        {gp.label} ({gp.porcentaje}%)
-                      </th>
-                    ))}
+                    <th className="py-2.5 px-3 font-extrabold text-slate-700 text-center whitespace-nowrap">
+                      Evaluación I (33.3%)
+                    </th>
+                    <th className="py-2.5 px-3 font-extrabold text-slate-700 text-center whitespace-nowrap">
+                      Evaluación II (33.3%)
+                    </th>
+                    <th className="py-2.5 px-3 font-extrabold text-slate-700 text-center whitespace-nowrap">
+                      Trabajo (33.3%)
+                    </th>
                     <th className="py-2.5 px-3 font-black text-slate-900 text-center whitespace-nowrap">
                       Definitiva ({PASSING_GRADE_5.toFixed(1)} mín.)
                     </th>
@@ -979,24 +993,15 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                           </div>
                         </td>
                         
-                        {groupedPeriods.map(gp => {
-                          const gradeObj = rep.records.find(r => gp.parcialIds.includes(r.parcialId));
-                          if (!gradeObj) {
-                            return <td key={gp.key} className="py-2.5 px-3 text-center text-slate-400 font-mono">—</td>;
-                          }
-                          const v1 = gradeObj.notaEV1 != null ? Number(gradeObj.notaEV1) : Number(gradeObj.nota || 0);
-                          const v2 = gradeObj.notaEV2 != null ? Number(gradeObj.notaEV2) : Number(gradeObj.nota || 0);
-                          const vT = gradeObj.notaTrabajo != null ? Number(gradeObj.notaTrabajo) : Number(gradeObj.nota || 0);
-                          const gradeVal = Number(gradeObj.nota || 0);
-                          return (
-                            <td key={gp.key} className="py-2.5 px-3 text-center text-slate-700 font-mono whitespace-nowrap">
-                              <span className="font-extrabold text-xs block">{gradeVal.toFixed(2)}</span>
-                              <span className="text-[9px] print:text-[7.5pt] text-slate-500 block font-mono mt-0.5 leading-none">
-                                {v1.toFixed(1)} / {v2.toFixed(1)} / {vT.toFixed(1)}
-                              </span>
-                            </td>
-                          );
-                        })}
+                        <td className="py-2.5 px-3 text-center text-slate-700 font-mono font-bold whitespace-nowrap">
+                          {rep.ev1 !== null ? rep.ev1.toFixed(1) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-slate-700 font-mono font-bold whitespace-nowrap">
+                          {rep.ev2 !== null ? rep.ev2.toFixed(1) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-slate-700 font-mono font-bold whitespace-nowrap">
+                          {rep.trabajo !== null ? rep.trabajo.toFixed(1) : '—'}
+                        </td>
 
                         <td className="py-2.5 px-3 text-center font-mono font-black" style={{ color: rep.isApproved ? '#047857' : '#be123c' }}>
                           {(Number(rep.finalAverage) || 0).toFixed(2)}
@@ -1014,7 +1019,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
               </table>
             </div>
             <p className="text-[9.5px] print:text-[8pt] text-slate-500 italic text-left">
-              * Nota: Los valores bajo cada corte muestran la Nota Final seguida por su desglose (Evaluación 1 / Evaluación 2 / Trabajos) en escala de 0.0 a 5.0 (nota mínima aprobatoria: {PASSING_GRADE_5.toFixed(1)}).
+              * Nota: La calificación definitiva de cada asignatura corresponde al promedio de Evaluación I, Evaluación II y Trabajo (33.3% cada uno) en escala de 0.0 a 5.0 (nota mínima aprobatoria: {PASSING_GRADE_5.toFixed(1)}).
             </p>
           </div>
 

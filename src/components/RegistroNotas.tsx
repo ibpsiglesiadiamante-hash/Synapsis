@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { FileSpreadsheet, Plus, Trash2, Edit2, Search, UserCheck, AlertCircle, ChevronLeft, ChevronRight, Printer, Sparkles } from 'lucide-react';
 import { User, Subject, Parcial, Semester, GradeRecord, Assignment, AssignmentSubmission } from '../types';
-import { uid, now, fmtDate, avatarColor, avatarLetter, isGrade5Approved, resolveStudentSemester, isBlankSemesterValue } from '../lib/db';
+import { uid, now, fmtDate, avatarColor, avatarLetter, isGrade5Approved, resolveStudentSemester, isBlankSemesterValue, normalizeParcialPeriod } from '../lib/db';
 import { SearchableSelect } from './SearchableSelect';
 
 interface RegistroNotasProps {
@@ -95,14 +95,34 @@ export default function RegistroNotas({
 
   const currentRecords = filteredRecords.slice((activePage - 1) * itemsPerPage, activePage * itemsPerPage);
 
+  const getSubjectParciales = (subId: string) => {
+    const orderMap: Record<string, number> = {
+      parcial_1: 1,
+      parcial_2: 2,
+      parcial_3: 3,
+      parcial_4: 4,
+      parcial_final: 5,
+    };
+    return parciales
+      .filter(p => p.asignatura === subId)
+      .sort((a, b) => {
+        const ka = orderMap[normalizeParcialPeriod(a.nombre) || ''] || 99;
+        const kb = orderMap[normalizeParcialPeriod(b.nombre) || ''] || 99;
+        return ka - kb || a.nombre.localeCompare(b.nombre);
+      });
+  };
+
+  const getPrimaryParcialId = (subId: string) => {
+    const list = getSubjectParciales(subId);
+    return list[0]?.id || '';
+  };
+
   const handleOpenCreateModal = () => {
     setEditingId(null);
     setEstudianteId(estudiantes[0]?.id || '');
     const firstSubId = teacherSubjects[0]?.id || '';
     setAsignaturaId(firstSubId);
-    
-    const matchingParcs = firstSubId ? parciales.filter(p => p.asignatura === firstSubId) : [];
-    setParcialId(matchingParcs[0]?.id || '');
+    setParcialId(getPrimaryParcialId(firstSubId));
     
     setNotaEV1(3.0);
     setNotaEV2(3.0);
@@ -115,7 +135,7 @@ export default function RegistroNotas({
     setEditingId(rec.id);
     setEstudianteId(rec.estudianteId);
     setAsignaturaId(rec.asignaturaId);
-    setParcialId(rec.parcialId);
+    setParcialId(rec.parcialId || getPrimaryParcialId(rec.asignaturaId));
     const nEV1 = rec.notaEV1 != null ? Number(rec.notaEV1) : (rec.nota != null ? Number(rec.nota) : 3.0);
     const nEV2 = rec.notaEV2 != null ? Number(rec.notaEV2) : (rec.nota != null ? Number(rec.nota) : 3.0);
     const nTr = rec.notaTrabajo != null ? Number(rec.notaTrabajo) : (rec.nota != null ? Number(rec.nota) : 3.0);
@@ -126,10 +146,19 @@ export default function RegistroNotas({
     setIsModalOpen(true);
   };
 
+  const existingDuplicateRecord = !editingId && estudianteId && asignaturaId
+    ? gradeRecords.find(r => r.estudianteId === estudianteId && r.asignaturaId === asignaturaId)
+    : undefined;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!estudianteId || !asignaturaId || !parcialId) {
-      toast('Todos los selectores son requeridos', 'error');
+    const effectiveParcialId = parcialId || getPrimaryParcialId(asignaturaId);
+    if (!estudianteId || !asignaturaId) {
+      toast('Selecciona el estudiante y la asignatura', 'error');
+      return;
+    }
+    if (!effectiveParcialId) {
+      toast('Esta asignatura aún no tiene parciales creados. Crea primero Evaluación I y Evaluación II en Parciales.', 'error');
       return;
     }
 
@@ -151,15 +180,16 @@ export default function RegistroNotas({
     const isApproved = isGrade5Approved(finalAvg);
 
     const nextRecords = [...gradeRecords];
+    const targetEditId = editingId || existingDuplicateRecord?.id || null;
 
-    if (editingId) {
-      const idx = nextRecords.findIndex(r => r.id === editingId);
+    if (targetEditId) {
+      const idx = nextRecords.findIndex(r => r.id === targetEditId);
       if (idx > -1) {
         nextRecords[idx] = {
           ...nextRecords[idx],
           estudianteId,
           asignaturaId,
-          parcialId,
+          parcialId: effectiveParcialId,
           nota: finalAvg,
           notaEV1: n1,
           notaEV2: n2,
@@ -169,14 +199,14 @@ export default function RegistroNotas({
           actualizado: now(),
         };
         onUpdateGradeRecords(nextRecords);
-        toast('Calificación y componentes guardados con éxito', 'success');
+        toast('Calificación consolidada (EV1, EV2 y Trabajo) guardada con éxito', 'success');
       }
     } else {
       const newRec: GradeRecord = {
         id: uid(),
         estudianteId,
         asignaturaId,
-        parcialId,
+        parcialId: effectiveParcialId,
         nota: finalAvg,
         notaEV1: n1,
         notaEV2: n2,
@@ -186,7 +216,7 @@ export default function RegistroNotas({
         creado: now(),
       };
       onUpdateGradeRecords([...nextRecords, newRec]);
-      toast('Calificación promediada y registrada correctamente', 'success');
+      toast('Calificación consolidada (EV1, EV2 y Trabajo) registrada correctamente', 'success');
     }
 
     setIsModalOpen(false);
@@ -590,7 +620,7 @@ export default function RegistroNotas({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-3">
                 <div className="form-group flex flex-col">
                   <label className="form-label text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Asignatura <span className="text-red-500">*</span></label>
                   <SearchableSelect
@@ -602,27 +632,52 @@ export default function RegistroNotas({
                     value={asignaturaId}
                     onChange={val => {
                       setAsignaturaId(val);
-                      const filtered = parciales.filter(p => p.asignatura === val);
-                      setParcialId(filtered[0]?.id || '');
+                      setParcialId(getPrimaryParcialId(val));
                     }}
                     placeholder="-- Escoger materia --"
                     id="grade-subject-select"
                   />
                 </div>
-                <div className="form-group flex flex-col">
-                  <label className="form-label text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Parcial / Corte <span className="text-red-500">*</span></label>
-                  <select
-                    value={parcialId}
-                    onChange={e => setParcialId(e.target.value)}
-                    className="form-control w-full p-2 border rounded-lg text-sm focus:outline-indigo-600 bg-white cursor-pointer"
-                    disabled={!asignaturaId}
-                  >
-                    <option value="">-- Escoger parcial --</option>
-                    {parciales.filter(p => p.asignatura === asignaturaId).map(p => (
-                      <option key={p.id} value={p.id}>{p.nombre}</option>
-                    ))}
-                  </select>
-                </div>
+
+                {asignaturaId && (() => {
+                  const subObj = subjects.find(s => s.id === asignaturaId);
+                  const linkedParcs = getSubjectParciales(asignaturaId);
+                  const semLabel = getRecordSemesterLabel(
+                    users.find(u => u.id === estudianteId),
+                    subObj,
+                    linkedParcs[0]
+                  );
+                  return (
+                    <div className="px-3 py-2 rounded-xl border border-indigo-100 bg-indigo-50/50 text-[11px] flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-indigo-800 uppercase tracking-wider text-[9px]">
+                          Semestre y parciales vinculados
+                        </span>
+                        <span className="font-bold text-slate-700">{semLabel}</span>
+                      </div>
+                      <div className="text-slate-600 font-medium">
+                        {linkedParcs.length > 0 ? (
+                          <span>
+                            Se registran juntos:{' '}
+                            <strong className="text-indigo-700">
+                              {linkedParcs.map(p => p.nombre).join(' + ')}
+                            </strong>
+                          </span>
+                        ) : (
+                          <span className="text-rose-600 font-semibold">
+                            Esta materia no tiene parciales creados todavía.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {existingDuplicateRecord && (
+                  <div className="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-800 font-medium">
+                    Este estudiante ya tiene una calificación registrada en esta asignatura; al guardar se actualizarán sus notas (EV1, EV2 y Trabajo).
+                  </div>
+                )}
               </div>
 
               <div className="space-y-4 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
