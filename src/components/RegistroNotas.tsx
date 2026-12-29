@@ -41,6 +41,7 @@ export default function RegistroNotas({
 
   // Filters search
   const [query, setQuery] = useState('');
+  const [semesterFilter, setSemesterFilter] = useState('todos');
 
   // Form states
   const [estudianteId, setEstudianteId] = useState('');
@@ -68,23 +69,65 @@ export default function RegistroNotas({
     return '—';
   };
 
-  const filteredRecords = gradeRecords
-    .filter(r => {
-      if (isTeacher) {
-        return teacherSubjectIds.includes(r.asignaturaId);
-      }
-      return true;
-    })
+  const getSemesterSortRank = (label: string): number => {
+    const m = label.match(/semestre\s+([ivxlcdm]+|\d+)/i);
+    if (!m) return label === '—' ? 999 : 500;
+    const tok = m[1].toUpperCase();
+    if (/^\d+$/.test(tok)) return parseInt(tok, 10);
+    const roman: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100 };
+    let total = 0;
+    for (let i = 0; i < tok.length; i++) {
+      const curr = roman[tok[i]] || 0;
+      const next = roman[tok[i + 1]] || 0;
+      total += curr < next ? -curr : curr;
+    }
+    return total > 0 ? total : 500;
+  };
+
+  const teacherScopedRecords = gradeRecords.filter(r =>
+    isTeacher ? teacherSubjectIds.includes(r.asignaturaId) : true
+  );
+
+  const availableSemesterOptions = Array.from(
+    new Set(
+      teacherScopedRecords.map(r => {
+        const student = users.find(u => u.id === r.estudianteId);
+        const sub = subjects.find(s => s.id === r.asignaturaId);
+        const parc = parciales.find(p => p.id === r.parcialId);
+        return getRecordSemesterLabel(student, sub, parc);
+      })
+    )
+  ).sort((a, b) => getSemesterSortRank(a) - getSemesterSortRank(b) || a.localeCompare(b, 'es'));
+
+  const filteredRecords = teacherScopedRecords
     .filter(r => {
       const student = users.find(u => u.id === r.estudianteId);
       const sub = subjects.find(s => s.id === r.asignaturaId);
       const parc = parciales.find(p => p.id === r.parcialId);
       const semLabel = getRecordSemesterLabel(student, sub, parc);
+      if (semesterFilter !== 'todos' && semLabel !== semesterFilter) return false;
       const q = query.toLowerCase();
       const matchQuery = (student?.nombre || '').toLowerCase().includes(q) || 
                          (sub?.nombre || '').toLowerCase().includes(q) ||
                          semLabel.toLowerCase().includes(q);
       return matchQuery;
+    })
+    .sort((a, b) => {
+      const stA = users.find(u => u.id === a.estudianteId);
+      const stB = users.find(u => u.id === b.estudianteId);
+      const subA = subjects.find(s => s.id === a.asignaturaId);
+      const subB = subjects.find(s => s.id === b.asignaturaId);
+      const pA = parciales.find(p => p.id === a.parcialId);
+      const pB = parciales.find(p => p.id === b.parcialId);
+      const semA = getRecordSemesterLabel(stA, subA, pA);
+      const semB = getRecordSemesterLabel(stB, subB, pB);
+      const rankDiff = getSemesterSortRank(semA) - getSemesterSortRank(semB);
+      if (rankDiff !== 0) return rankDiff;
+      const semCmp = semA.localeCompare(semB, 'es');
+      if (semCmp !== 0) return semCmp;
+      const subCmp = (subA?.nombre || '').localeCompare(subB?.nombre || '', 'es');
+      if (subCmp !== 0) return subCmp;
+      return (stA?.nombre || '').localeCompare(stB?.nombre || '', 'es');
     });
 
   // Pagination states & calculations
@@ -388,7 +431,7 @@ export default function RegistroNotas({
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-slate-700 hover:text-slate-800 font-semibold text-xs bg-slate-100 hover:bg-slate-200 shadow transition-all cursor-pointer border border-slate-200"
           >
             <Printer className="w-4 h-4" />
-            <span>Impimir / PDF</span>
+            <span>Imprimir / PDF</span>
           </button>
 
           <button
@@ -403,16 +446,28 @@ export default function RegistroNotas({
       </div>
 
       {/* FILTER SEARCH INPUT AND META */}
-      <div className="filters-meta flex flex-col sm:flex-row gap-3.5 mb-5 items-center justify-between print:hidden">
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="absolute left-2.5 top-2.5 w-4.5 h-4.5 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Buscar estudiante o materia..."
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            className="w-full pl-9 p-2.5 text-xs font-semibold rounded-xl border border-slate-200 outline-none focus:border-indigo-550 bg-white"
-          />
+      <div className="filters-meta flex flex-col sm:flex-row gap-3 mb-5 items-stretch sm:items-center justify-between print:hidden">
+        <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="absolute left-2.5 top-2.5 w-4.5 h-4.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Buscar estudiante o materia..."
+              value={query}
+              onChange={e => { setQuery(e.target.value); setCurrentPage(1); }}
+              className="w-full pl-9 p-2.5 text-xs font-semibold rounded-xl border border-slate-200 outline-none focus:border-indigo-550 bg-white"
+            />
+          </div>
+          <select
+            value={semesterFilter}
+            onChange={e => { setSemesterFilter(e.target.value); setCurrentPage(1); }}
+            className="px-3 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 outline-none focus:border-indigo-500 bg-white text-slate-700 cursor-pointer"
+          >
+            <option value="todos">Todos los semestres (ordenados)</option>
+            {availableSemesterOptions.map(sem => (
+              <option key={sem} value={sem}>{sem}</option>
+            ))}
+          </select>
         </div>
         <span className="text-slate-400 text-xs font-bold font-mono tracking-wide">{filteredRecords.length} calificaciones listadas</span>
       </div>
@@ -596,33 +651,49 @@ export default function RegistroNotas({
       {/* RECORD GRADE MODAL DIALOG */}
       {isModalOpen && (
         <div className="modal-overlay fixed inset-0 bg-black/45 flex items-center justify-center z-[200] p-4 text-left">
-          <div className="modal bg-white rounded-2xl shadow-xl w-full max-w-sm theme-bg-surface">
-            <div className="modal-header border-b border-slate-100 p-4.5 flex items-center justify-between sticky top-0 bg-white z-10">
-              <h3 className="modal-title font-bold text-slate-900 border-none">
-                {editingId ? 'Editar calificación' : 'Registrar calificación'}
-              </h3>
-              <button onClick={() => setIsModalOpen(false)} className="modal-close hover:bg-slate-100 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 transition">✕</button>
+          <div className="modal bg-white rounded-2xl shadow-2xl w-full max-w-3xl theme-bg-surface overflow-hidden">
+            <div className="modal-header border-b border-slate-100 px-6 py-4 flex items-center justify-between bg-white">
+              <div>
+                <h3 className="modal-title text-lg font-extrabold text-slate-900 border-none leading-tight">
+                  {editingId ? 'Editar calificación' : 'Registrar calificación'}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Registra en un solo paso Evaluación I, Evaluación II y Trabajo de la asignatura.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="modal-close hover:bg-slate-100 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 transition cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="modal-body p-5 space-y-4">
-              <div className="form-group flex flex-col">
-                <label className="form-label text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Seleccionar estudiante <span className="text-red-500">*</span></label>
-                <SearchableSelect
-                  options={estudiantes.map(e => ({
-                    value: e.id,
-                    label: e.nombre,
-                    subLabel: e.email
-                  }))}
-                  value={estudianteId}
-                  onChange={val => setEstudianteId(val)}
-                  placeholder="-- Escoger estudiante --"
-                  id="grade-student-select"
-                />
-              </div>
-
-              <div className="space-y-3">
+            <form onSubmit={handleSubmit} className="modal-body p-6 space-y-4">
+              {/* Row 1: Student + Subject side by side */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="form-group flex flex-col">
-                  <label className="form-label text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Asignatura <span className="text-red-500">*</span></label>
+                  <label className="form-label text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                    Seleccionar estudiante <span className="text-red-500">*</span>
+                  </label>
+                  <SearchableSelect
+                    options={estudiantes.map(e => ({
+                      value: e.id,
+                      label: e.nombre,
+                      subLabel: e.email
+                    }))}
+                    value={estudianteId}
+                    onChange={val => setEstudianteId(val)}
+                    placeholder="-- Escoger estudiante --"
+                    id="grade-student-select"
+                  />
+                </div>
+
+                <div className="form-group flex flex-col">
+                  <label className="form-label text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                    Asignatura <span className="text-red-500">*</span>
+                  </label>
                   <SearchableSelect
                     options={teacherSubjects.map(s => ({
                       value: s.id,
@@ -638,130 +709,147 @@ export default function RegistroNotas({
                     id="grade-subject-select"
                   />
                 </div>
+              </div>
 
-                {asignaturaId && (() => {
-                  const subObj = subjects.find(s => s.id === asignaturaId);
-                  const linkedParcs = getSubjectParciales(asignaturaId);
-                  const semLabel = getRecordSemesterLabel(
-                    users.find(u => u.id === estudianteId),
-                    subObj,
-                    linkedParcs[0]
-                  );
-                  return (
-                    <div className="px-3 py-2 rounded-xl border border-indigo-100 bg-indigo-50/50 text-[11px] flex flex-col gap-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-indigo-800 uppercase tracking-wider text-[9px]">
-                          Semestre y parciales vinculados
-                        </span>
-                        <span className="font-bold text-slate-700">{semLabel}</span>
-                      </div>
-                      <div className="text-slate-600 font-medium">
-                        {linkedParcs.length > 0 ? (
-                          <span>
-                            Se registran juntos:{' '}
-                            <strong className="text-indigo-700">
-                              {linkedParcs.map(p => p.nombre).join(' + ')}
-                            </strong>
-                          </span>
-                        ) : (
-                          <span className="text-rose-600 font-semibold">
-                            Esta materia no tiene parciales creados todavía.
-                          </span>
-                        )}
-                      </div>
+              {/* Row 2: Horizontal linked semester & parciales bar */}
+              {asignaturaId && (() => {
+                const subObj = subjects.find(s => s.id === asignaturaId);
+                const linkedParcs = getSubjectParciales(asignaturaId);
+                const semLabel = getRecordSemesterLabel(
+                  users.find(u => u.id === estudianteId),
+                  subObj,
+                  linkedParcs[0]
+                );
+                return (
+                  <div className="px-4 py-2.5 rounded-xl border border-indigo-100 bg-indigo-50/60 text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-indigo-800 uppercase tracking-wider text-[10px]">
+                        Semestre:
+                      </span>
+                      <span className="font-extrabold text-slate-800">{semLabel}</span>
                     </div>
-                  );
-                })()}
+                    <div className="text-slate-600 font-medium">
+                      {linkedParcs.length > 0 ? (
+                        <span>
+                          Parciales vinculados:{' '}
+                          <strong className="text-indigo-700">
+                            {linkedParcs.map(p => p.nombre).join(' + ')}
+                          </strong>
+                        </span>
+                      ) : (
+                        <span className="text-rose-600 font-semibold">
+                          Esta materia aún no tiene parciales creados.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
-                {existingDuplicateRecord && (
-                  <div className="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-[11px] text-amber-800 font-medium">
-                    Este estudiante ya tiene una calificación registrada en esta asignatura; al guardar se actualizarán sus notas (EV1, EV2 y Trabajo).
-                  </div>
-                )}
-              </div>
+              {existingDuplicateRecord && (
+                <div className="px-4 py-2 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800 font-medium">
+                  Este estudiante ya tiene una calificación registrada en esta asignatura; al guardar se actualizarán sus notas (EV1, EV2 y Trabajo).
+                </div>
+              )}
 
-              <div className="space-y-4 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                <span className="text-[10px] font-black text-indigo-700 uppercase tracking-widest block mb-2 font-sans">Componentes de Calificación</span>
-                
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="form-group flex flex-col">
-                    <label className="form-label text-[9px] font-black text-slate-400 uppercase block mb-1 font-sans">EV1 (33.3%) <span className="text-red-500">*</span></label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.0"
-                      max="5.0"
-                      required
-                      value={notaEV1}
-                      onChange={e => setNotaEV1(Number(e.target.value))}
-                      placeholder="EV1"
-                      className="form-control w-full p-2 border rounded-lg text-sm text-center font-bold"
-                    />
+              {/* Row 3: Grades + Observations side by side */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                <div className="md:col-span-7 flex flex-col justify-between gap-3 p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black text-indigo-700 uppercase tracking-widest font-sans">
+                      Componentes de Calificación
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-semibold">Escala 0.0 – 5.0</span>
                   </div>
-                  <div className="form-group flex flex-col">
-                    <label className="form-label text-[9px] font-black text-slate-400 uppercase block mb-1 font-sans">EV2 (33.3%) <span className="text-red-500">*</span></label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.0"
-                      max="5.0"
-                      required
-                      value={notaEV2}
-                      onChange={e => setNotaEV2(Number(e.target.value))}
-                      placeholder="EV2"
-                      className="form-control w-full p-2 border rounded-lg text-sm text-center font-bold"
-                    />
+                  
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="form-group flex flex-col">
+                      <label className="form-label text-[10px] font-bold text-slate-500 uppercase block mb-1 font-sans text-center">
+                        EV1 (33.3%) <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.0"
+                        max="5.0"
+                        required
+                        value={notaEV1}
+                        onChange={e => setNotaEV1(Number(e.target.value))}
+                        placeholder="EV1"
+                        className="form-control w-full p-2.5 border border-slate-300 bg-white rounded-xl text-base text-center font-extrabold text-slate-800 focus:outline-indigo-600"
+                      />
+                    </div>
+                    <div className="form-group flex flex-col">
+                      <label className="form-label text-[10px] font-bold text-slate-500 uppercase block mb-1 font-sans text-center">
+                        EV2 (33.3%) <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.0"
+                        max="5.0"
+                        required
+                        value={notaEV2}
+                        onChange={e => setNotaEV2(Number(e.target.value))}
+                        placeholder="EV2"
+                        className="form-control w-full p-2.5 border border-slate-300 bg-white rounded-xl text-base text-center font-extrabold text-slate-800 focus:outline-indigo-600"
+                      />
+                    </div>
+                    <div className="form-group flex flex-col">
+                      <label className="form-label text-[10px] font-bold text-slate-500 uppercase block mb-1 font-sans text-center">
+                        Trabajo (33.3%) <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.0"
+                        max="5.0"
+                        required
+                        value={notaTrabajo}
+                        onChange={e => setNotaTrabajo(Number(e.target.value))}
+                        placeholder="TRA"
+                        className="form-control w-full p-2.5 border border-slate-300 bg-white rounded-xl text-base text-center font-extrabold text-slate-800 focus:outline-indigo-600"
+                      />
+                    </div>
                   </div>
-                  <div className="form-group flex flex-col">
-                    <label className="form-label text-[9px] font-black text-slate-400 uppercase block mb-1 font-sans">Trabajo <span className="text-red-500">*</span></label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.0"
-                      max="5.0"
-                      required
-                      value={notaTrabajo}
-                      onChange={e => setNotaTrabajo(Number(e.target.value))}
-                      placeholder="TRA"
-                      className="form-control w-full p-2 border rounded-lg text-sm text-center font-bold"
-                    />
+
+                  <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs font-sans">
+                    <span className="font-bold text-slate-600">Promedio Definitivo:</span>
+                    <span className={`px-3 py-1.5 rounded-lg font-black border text-sm ${
+                      isGrade5Approved((Number(notaEV1) + Number(notaEV2) + Number(notaTrabajo)) / 3)
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}>
+                      {((Number(notaEV1) + Number(notaEV2) + Number(notaTrabajo)) / 3).toFixed(2)} / 5.0
+                    </span>
                   </div>
                 </div>
 
-                <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs font-sans">
-                  <span className="font-semibold text-slate-500 block">Promedio Definitivo:</span>
-                  <span className={`px-2 py-1.5 rounded-lg font-black border text-xs ${
-                    isGrade5Approved((Number(notaEV1) + Number(notaEV2) + Number(notaTrabajo)) / 3)
-                      ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
-                      : 'bg-rose-50 border-rose-100 text-rose-700'
-                  }`}>
-                    {((Number(notaEV1) + Number(notaEV2) + Number(notaTrabajo)) / 3).toFixed(2)} / 5.0
-                  </span>
+                <div className="md:col-span-5 flex flex-col">
+                  <label className="form-label text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                    Observaciones de retroalimentación
+                  </label>
+                  <textarea
+                    value={comentario}
+                    onChange={e => setComentario(e.target.value)}
+                    placeholder="Retroalimentación opcional para el boletín académico..."
+                    rows={5}
+                    className="form-control w-full flex-1 p-3 border border-slate-300 rounded-xl text-sm focus:outline-indigo-600 bg-white resize-none"
+                  />
                 </div>
               </div>
 
-              <div className="form-group">
-                <label className="form-label text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Observaciones u observaciones de retroalimentación</label>
-                <textarea
-                  value={comentario}
-                  onChange={e => setComentario(e.target.value)}
-                  placeholder="Retroalimentación para el boletín académico..."
-                  rows={2}
-                  className="form-control w-full p-2 border rounded-lg text-sm focus:outline-indigo-600 bg-white"
-                />
-              </div>
-
-              <div className="modal-footer border-t border-slate-100 flex justify-end gap-2.5 pt-4 mt-6 bg-slate-50 rounded-b-2xl -mx-5 -mb-5 p-4">
+              <div className="modal-footer border-t border-slate-100 flex justify-end gap-2.5 pt-4 mt-2 bg-slate-50 -mx-6 -mb-6 px-6 py-4">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="btn btn-secondary px-4 py-2 border rounded-xl hover:bg-slate-100 text-slate-700 bg-white"
+                  className="btn btn-secondary px-5 py-2.5 border border-slate-300 rounded-xl hover:bg-slate-100 text-slate-700 bg-white font-semibold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="btn btn-primary px-4.5 py-2 text-white font-bold rounded-xl"
+                  className="btn btn-primary px-6 py-2.5 text-white font-bold rounded-xl shadow cursor-pointer"
                   style={{ backgroundColor: 'var(--primary)' }}
                 >
                   {editingId ? 'Guardar cambios' : 'Registrar nota'}

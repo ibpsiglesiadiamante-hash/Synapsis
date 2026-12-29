@@ -158,6 +158,14 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [selectedSemesterId, setSelectedSemesterId] = useState<string>('');
   const [printLayout, setPrintLayout] = useState<'slate' | 'royal' | 'charcoal'>('slate');
+  const [printOrientation, setPrintOrientation] = useState<'landscape' | 'portrait'>(() => {
+    try {
+      const saved = localStorage.getItem('ep_boletin_orientation');
+      return saved === 'portrait' ? 'portrait' : 'landscape';
+    } catch {
+      return 'landscape';
+    }
+  });
   const [showSignatures, setShowSignatures] = useState<boolean>(true);
   const [customComment, setCustomComment] = useState<string>('');
   const [boletinConfig, setBoletinConfig] = useState<BoletinConfig>(() => loadSavedBoletinConfig(institutions));
@@ -330,9 +338,37 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
     }
   }, [selectedStudentId]);
 
+  useEffect(() => {
+    const styleId = 'boletin-print-orientation-style';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    const margin = printOrientation === 'landscape' ? '7mm' : '8mm';
+    styleEl.textContent = `@media print { @page { size: letter ${printOrientation}; margin: ${margin}; } }`;
+    try {
+      localStorage.setItem('ep_boletin_orientation', printOrientation);
+    } catch {}
+    return () => {
+      const existing = document.getElementById(styleId);
+      if (existing) existing.remove();
+    };
+  }, [printOrientation]);
+
   const handlePrint = () => {
+    const styleId = 'boletin-print-orientation-style';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    const margin = printOrientation === 'landscape' ? '7mm' : '8mm';
+    styleEl.textContent = `@media print { @page { size: letter ${printOrientation}; margin: ${margin}; } }`;
     window.print();
-    toast('Diálogo de impresión escolar lanzado con éxito', 'success');
+    toast(`Diálogo de impresión lanzado (${printOrientation === 'landscape' ? 'Horizontal' : 'Vertical'})`, 'success');
   };
 
   // --- INDIVIDUAL EXCEL EXPORT ---
@@ -641,7 +677,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
         </div>
 
         {/* Configurations shelf */}
-        <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs font-medium">
+        <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-xs font-medium">
           {isDocOrAdmin ? (
             <div className="flex flex-col">
               <span className="text-slate-400 font-bold block mb-1 uppercase tracking-wider text-[9px]">Seleccionar Estudiante</span>
@@ -711,6 +747,30 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
           </div>
 
           <div className="flex flex-col">
+            <span className="text-slate-400 font-bold block mb-1 uppercase tracking-wider text-[9px]">Orientación</span>
+            <div className="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPrintOrientation('landscape')}
+                className={`flex-1 py-1 px-2 text-[10px] font-bold rounded-lg transition text-center cursor-pointer ${
+                  printOrientation === 'landscape' ? 'bg-white shadow text-indigo-700' : 'text-slate-500'
+                }`}
+              >
+                Horizontal
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintOrientation('portrait')}
+                className={`flex-1 py-1 px-2 text-[10px] font-bold rounded-lg transition text-center cursor-pointer ${
+                  printOrientation === 'portrait' ? 'bg-white shadow text-indigo-700' : 'text-slate-500'
+                }`}
+              >
+                Vertical
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col">
             <span className="text-slate-400 font-bold block mb-1 uppercase tracking-wider text-[9px]">Configurar Firmas</span>
             <label className="flex items-center gap-2 bg-slate-50 p-2 border border-slate-200 rounded-xl cursor-pointer text-slate-600 select-none">
               <input
@@ -719,7 +779,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
                 onChange={e => setShowSignatures(e.target.checked)}
                 className="rounded text-indigo-600"
               />
-              <span>Mostrar firmas y sellos</span>
+              <span>Mostrar firma</span>
             </label>
           </div>
         </div>
@@ -862,7 +922,7 @@ export default function Boletines({ gradeRecords, users, subjects, semesters, pa
       {/* THE OFFICIAL DIPLOMA REPORT SHEET CARD */}
       {academicReports.length > 0 && targetStudent && targetSemester && (
         <div 
-          className="boletin-diploma-sheet bg-white rounded-2xl p-6 md:p-10 shadow-sm space-y-6 print:space-y-4 theme-bg-surface font-sans select-none"
+          className={`boletin-diploma-sheet ${printOrientation === 'landscape' ? 'boletin-landscape' : ''} bg-white rounded-2xl p-6 md:p-10 shadow-sm space-y-6 print:space-y-4 theme-bg-surface font-sans select-none`}
           style={{
             border: `4px double ${themeStyle.primaryHex}`,
             outline: `1px solid ${themeStyle.primaryHex}33`,

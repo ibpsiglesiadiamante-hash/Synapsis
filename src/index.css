@@ -725,6 +725,19 @@ body.theme-cosmos-contraste .border-slate-200 {
   .boletin-print-compact-gap {
     gap: 10px !important;
   }
+
+  .boletin-diploma-sheet.boletin-landscape {
+    padding: 7mm 10mm 6mm 10mm !important;
+  }
+
+  .boletin-diploma-sheet.boletin-landscape > * + * {
+    margin-top: 10px !important;
+  }
+
+  .boletin-diploma-sheet.boletin-landscape th,
+  .boletin-diploma-sheet.boletin-landscape td {
+    padding: 4px 8px !important;
+  }
 }
 
 /* 3D High-Relief Text Shadows & Petrol Teal Utilities */
